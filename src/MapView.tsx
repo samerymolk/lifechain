@@ -23,6 +23,98 @@ function popup(title: string, body: string, href: string | null): string {
   return `<strong>${title}</strong><br/>${body}${link}`
 }
 
+interface LabelBox {
+  lat: number
+  lon: number
+  text: string
+  className: string
+  tip: string
+  color: string
+  weight: number
+  ax: number
+  ay: number
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null
+
+function textWidth(text: string): number {
+  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d")
+  if (!measureCtx) return text.length * 16 + 20
+  measureCtx.font = '800 13px "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", sans-serif'
+  return Math.ceil(measureCtx.measureText(text).width) + 20
+}
+
+function hits(a: LabelBox, b: LabelBox, gap: number): boolean {
+  return a.x < b.x + b.w + gap && a.x + a.w + gap > b.x && a.y < b.y + b.h + gap && a.y + a.h + gap > b.y
+}
+
+function inside(box: LabelBox, width: number, height: number): boolean {
+  return box.x >= 40 && box.y >= 40 && box.x + box.w <= width - 6 && box.y + box.h <= height - 6
+}
+
+function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[]): LabelBox[] {
+  const size = map.getSize()
+  const boxes: LabelBox[] = []
+  for (const item of items) {
+    const point = map.latLngToContainerPoint([item.lat, item.lon])
+    if (point.x < 20 || point.y < 20 || point.x > size.x - 20 || point.y > size.y - 20) continue
+    const w = textWidth(item.text)
+    const h = 30
+    boxes.push({ ...item, ax: point.x, ay: point.y, x: point.x - w / 2, y: point.y - h / 2, w, h })
+  }
+  const placed: LabelBox[] = []
+  const ordered = [...boxes].sort((a, b) => b.weight - a.weight || a.ay - b.ay)
+  for (const box of ordered) {
+    const gap = 4
+    let parked = false
+    for (let step = 0; step < 160 && !parked; step++) {
+      const ring = Math.floor(step / 16)
+      const angle = (step % 16) * (Math.PI / 8) + ring * 0.2
+      const dist = ring * 22
+      const trial = { ...box, x: box.ax + Math.cos(angle) * dist - box.w / 2, y: box.ay + Math.sin(angle) * dist - box.h / 2 }
+      if (!inside(trial, size.x, size.y)) continue
+      if (placed.some((other) => hits(trial, other, gap))) continue
+      box.x = trial.x
+      box.y = trial.y
+      parked = true
+    }
+    if (!parked) {
+      let best: { x: number; y: number; dist: number } | null = null
+      for (let y = 40; y <= size.y - box.h - 6; y += 4) {
+        for (let x = 40; x <= size.x - box.w - 6; x += 4) {
+          const trial = { ...box, x, y }
+          if (placed.some((other) => hits(trial, other, gap))) continue
+          const dist = (x + box.w / 2 - box.ax) ** 2 + (y + box.h / 2 - box.ay) ** 2
+          if (!best || dist < best.dist) best = { x, y, dist }
+        }
+      }
+      if (best) {
+        box.x = best.x
+        box.y = best.y
+        parked = true
+      }
+    }
+    placed.push(box)
+  }
+  return boxes
+}
+
+function edgePoint(box: LabelBox): { x: number; y: number } | null {
+  const cx = box.x + box.w / 2
+  const cy = box.y + box.h / 2
+  const dx = box.ax - cx
+  const dy = box.ay - cy
+  if (Math.hypot(dx, dy) < 14) return null
+  const sx = dx !== 0 ? box.w / 2 / Math.abs(dx) : Infinity
+  const sy = dy !== 0 ? box.h / 2 / Math.abs(dy) : Infinity
+  const scale = Math.min(sx, sy)
+  return { x: cx + dx * scale, y: cy + dy * scale }
+}
+
 export function MapView({ state, mode, selfId }: { state: State; mode: Mode; selfId?: string }) {
   const node = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -51,92 +143,199 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
     const map = mapRef.current
     const layer = layerRef.current
     if (!map || !layer) return
-    layer.clearLayers()
 
     const add = (lat: number, lon: number, html: string, tip: string, anchor: [number, number] = [10, 10]) => {
       L.marker([lat, lon], {
-        icon: L.divIcon({ className: "map-dot", html, iconSize: [28, 28], iconAnchor: anchor }),
+        icon: L.divIcon({ className: "map-dot", html, iconSize: [8, 8], iconAnchor: anchor }),
         keyboard: false,
       })
         .bindPopup(tip)
         .addTo(layer)
     }
 
-    if (!state.scripted) {
-      drawLegacy(state, mode, selfId, layer, add)
-      return
-    }
+    let drawing = false
+    const draw = () => {
+      if (drawing) return
+      drawing = true
+      layer.clearLayers()
+      if (!state.scripted) {
+        drawLegacy(state, mode, selfId, layer, add)
+        drawing = false
+        return
+      }
 
-    if (mode === "coord") {
-      const drive = ROUTES.drive.path.map(([lat, lon]) => [lat, lon] as [number, number])
-      L.polyline(drive, { color: "#0c6e72", weight: 3, dashArray: "6 6", opacity: 0.8 })
-        .bindPopup("行車估計：觀塘消防局到大廈正門。普通行車，不是調度。")
-        .addTo(layer)
-    }
+      if (mode === "coord") {
+        const drive = ROUTES.drive.path.map(([lat, lon]) => [lat, lon] as [number, number])
+        L.polyline(drive, { color: "#0c6e72", weight: 3, dashArray: "6 6", opacity: 0.75 })
+          .bindPopup("行車估計：觀塘消防局到大廈正門。普通行車，不是調度。")
+          .addTo(layer)
+      }
 
-    const showPeople = mode === "coord" || mode === "self"
-    const list = showPeople ? actors(state).filter((item) => (mode === "self" ? item.id === selfId : true)) : []
-    list.forEach((item, index) => {
-      if (item.arrow && mode !== "scene") {
+      const showPeople = mode === "coord" || mode === "self"
+      const people = showPeople ? actors(state).filter((item) => (mode === "self" ? item.id === selfId : true)) : []
+      for (const item of people) {
+        if (!item.arrow || mode === "scene") continue
         const color = TONE[item.tone] ?? "#8a8175"
         L.polyline(
           [
             [item.lat, item.lon],
             [item.arrow.lat, item.arrow.lon],
           ],
-          { color, weight: 4, opacity: 0.95 },
+          { color, weight: 4, opacity: 0.9 },
         ).addTo(layer)
         const angle = (Math.atan2(item.arrow.lon - item.lon, item.arrow.lat - item.lat) * 180) / Math.PI
-        const mid = { lat: item.lat + (item.arrow.lat - item.lat) * 0.55, lon: item.lon + (item.arrow.lon - item.lon) * 0.55 }
-        add(mid.lat, mid.lon, `<span class="arrow-head" style="color:${color};transform:rotate(${angle}deg)">➤</span>`, "", [8, 8])
+        const mid = { lat: item.lat + (item.arrow.lat - item.lat) * 0.72, lon: item.lon + (item.arrow.lon - item.lon) * 0.72 }
+        L.marker([mid.lat, mid.lon], {
+          icon: L.divIcon({
+            className: "map-dot",
+            html: `<span class="arrow-head" style="color:${color};transform:rotate(${angle}deg)">➤</span>`,
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+          }),
+          keyboard: false,
+          interactive: false,
+        }).addTo(layer)
       }
-      const text = mode === "self" ? `${item.name} ${item.tail}${item.label ? ` ${item.label}` : ""}` : `${item.tail}${item.label ? ` ${item.label}` : ""}`
-      const angle = index * 0.9
-      const radius = item.label ? 42 + (index % 5) * 16 : 8
-      const anchor: [number, number] = [18 - Math.cos(angle) * radius, 18 - Math.sin(angle) * radius]
-      const tip =
-        mode === "self"
-          ? `${item.name}是示範人員。地圖上的其他人只顯示電話末三碼。沒有真實地址，所以沒有谷歌地圖連結。`
-          : `${item.tail} 是模擬電話末三碼。${item.label || "尚未有任務"}。沒有真實地址，所以沒有谷歌地圖連結。`
-      add(item.lat, item.lon, `<span class="chip ${item.tone}${item.label ? "" : " tail-only"}">${text}</span>`, tip, anchor)
-    })
 
-    if (mode !== "pick") {
-      for (const aed of aedVisuals(state)) {
-        const place = PLACES.find((item) => item.id === `aed-${aed.id}`)
-        const href = place ? googleHref(place) : null
-        const mark = aed.phase === "taken" ? "已取走" : aed.phase === "stopped" ? "已停止" : `${aed.code}號`
-        add(
-          aed.lat,
-          aed.lon,
-          `<span class="chip aed-chip ${aed.phase === "live" ? "live" : aed.phase}">${mark}</span>`,
-          popup(`${aed.code}號 ${aed.name}`, aed.note, href),
-        )
+      const labels: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[] = []
+      for (const item of people) {
+        const text = `${item.tail}${item.label ? ` ${item.label}` : ""}`
+        labels.push({
+          lat: item.lat,
+          lon: item.lon,
+          text,
+          className: `chip ${item.tone}${item.label ? "" : " tail-only"}`,
+          tip: `${item.tail} 是模擬電話末三碼。${item.label || "尚未有任務"}。沒有真實地址，所以沒有谷歌地圖連結。`,
+          color: TONE[item.tone] ?? "#8a8175",
+          weight: item.label ? 1 : 0.6,
+        })
       }
+
+      if (mode !== "pick") {
+        for (const aed of aedVisuals(state)) {
+          const place = PLACES.find((item) => item.id === `aed-${aed.id}`)
+          const mark = aed.phase === "taken" ? "已取走" : aed.phase === "stopped" ? "已停止" : `${aed.code}號`
+          labels.push({
+            lat: aed.lat,
+            lon: aed.lon,
+            text: mark,
+            className: `chip aed-chip ${aed.phase === "live" ? "live" : aed.phase}`,
+            tip: popup(`${aed.code}號 ${aed.name}`, aed.note, place ? googleHref(place) : null),
+            color: "#7a3ff0",
+            weight: 3,
+          })
+        }
+      }
+
+      const patient = patientVisual(state)
+      if (patient && mode !== "pick") {
+        labels.push({
+          lat: patient.lat,
+          lon: patient.lon,
+          text: "患者",
+          className: "chip red",
+          tip: popup(BUILDING.name, "示範情景，並非真實事件。", googleHref(BUILDING)),
+          color: "#6b1020",
+          weight: 4,
+        })
+      } else if (mode === "pick" || !patient) {
+        labels.push({
+          lat: BUILDING.lat,
+          lon: BUILDING.lon,
+          text: "大廈",
+          className: "chip red",
+          tip: popup(BUILDING.name, "示範情景，並非真實事件。", googleHref(BUILDING)),
+          color: "#6b1020",
+          weight: 4,
+        })
+      }
+
+      if (mode === "scene" && patient) {
+        const helping = actors(state).some((item) => item.label === "正在AED+CPR")
+        const cpr = state.cpr || actors(state).some((item) => item.label === "正在CPR" || item.label === "正在AED+CPR")
+        labels.push({
+          lat: patient.lat,
+          lon: patient.lon,
+          text: helping ? "正在AED+CPR" : cpr ? "正在CPR" : "患者",
+          className: `chip ${helping || cpr ? "green" : "red"}`,
+          tip: "現場狀態。這裡不顯示急救員位置。",
+          color: "#1d8a45",
+          weight: 3,
+        })
+      }
+
+      const crew = crewVisual(state)
+      if (crew && mode === "coord") {
+        labels.push({
+          lat: crew.lat,
+          lon: crew.lon,
+          text: crew.label,
+          className: "chip cyan",
+          tip: "救護人員的估計位置。系統不調派這輛車。",
+          color: "#0c6e72",
+          weight: 2,
+        })
+      }
+      if (mode === "coord") {
+        labels.push({
+          lat: FIRE_STATION.lat,
+          lon: FIRE_STATION.lon,
+          text: "消防局",
+          className: "chip gray",
+          tip: popup(FIRE_STATION.name, FIRE_STATION.address, googleHref(FIRE_STATION)),
+          color: "#8a8175",
+          weight: 2,
+        })
+        L.marker([HOSPITAL.lat, HOSPITAL.lon], {
+          icon: L.divIcon({ className: "map-dot", html: `<span class="chip gray">醫院</span>`, iconSize: [52, 28], iconAnchor: [26, 14] }),
+          keyboard: false,
+        })
+          .bindPopup(popup(HOSPITAL.name, HOSPITAL.address, googleHref(HOSPITAL)))
+          .addTo(layer)
+      }
+
+      const boxes = placeLabels(map, labels)
+      for (const box of boxes) {
+        const edge = edgePoint(box)
+        if (edge) {
+          const from = map.containerPointToLatLng([box.ax, box.ay])
+          const to = map.containerPointToLatLng([edge.x, edge.y])
+          L.polyline(
+            [
+              [from.lat, from.lng],
+              [to.lat, to.lng],
+            ],
+            { color: box.color, weight: 1.5, opacity: 0.85 },
+          ).addTo(layer)
+        }
+        L.marker([box.lat, box.lon], {
+          icon: L.divIcon({ className: "map-dot", html: `<i class="pin-dot" style="background:${box.color}"></i>`, iconSize: [8, 8], iconAnchor: [6, 6] }),
+          keyboard: false,
+          interactive: false,
+        }).addTo(layer)
+        L.marker([box.lat, box.lon], {
+          icon: L.divIcon({
+            className: "map-dot",
+            html: `<span class="${box.className}">${box.text}</span>`,
+            iconSize: [box.w, box.h],
+            iconAnchor: [box.ax - box.x, box.ay - box.y],
+          }),
+          keyboard: false,
+        })
+          .bindPopup(box.tip)
+          .addTo(layer)
+      }
+      drawing = false
     }
 
-    const patient = patientVisual(state)
-    if (patient && mode !== "pick") {
-      add(patient.lat, patient.lon, `<span class="chip red">患者</span>`, popup(BUILDING.name, "示範情景，並非真實事件。", googleHref(BUILDING)))
-    } else if (mode === "pick" || !patient) {
-      add(BUILDING.lat, BUILDING.lon, `<span class="chip red">大廈</span>`, popup(BUILDING.name, "示範情景，並非真實事件。", googleHref(BUILDING)))
-    }
-
-    if (mode === "scene" && patient) {
-      const helping = actors(state).some((item) => item.label === "正在AED+CPR")
-      const cpr = state.cpr || actors(state).some((item) => item.label === "正在CPR" || item.label === "正在AED+CPR")
-      const word = helping ? "正在AED+CPR" : cpr ? "正在CPR" : "患者"
-      add(patient.lat + 0.00025, patient.lon, `<span class="chip ${helping || cpr ? "green" : "red"}">${word}</span>`, "現場狀態。這裡不顯示急救員位置。")
-    }
-
-    const crew = crewVisual(state)
-    if (crew && mode === "coord") {
-      add(crew.lat, crew.lon, `<span class="chip cyan">${crew.label}</span>`, "救護人員的估計位置。系統不調派這輛車。")
-    }
-
-    if (mode === "coord") {
-      add(FIRE_STATION.lat, FIRE_STATION.lon + 0.00025, `<span class="chip gray">消防局</span>`, popup(FIRE_STATION.name, FIRE_STATION.address, googleHref(FIRE_STATION)))
-      add(HOSPITAL.lat, HOSPITAL.lon, `<span class="chip gray">醫院</span>`, popup(HOSPITAL.name, HOSPITAL.address, googleHref(HOSPITAL)))
+    draw()
+    const later = window.setTimeout(draw, 120)
+    map.on("moveend", draw)
+    map.on("resize", draw)
+    return () => {
+      window.clearTimeout(later)
+      map.off("moveend", draw)
+      map.off("resize", draw)
     }
   }, [state, mode, selfId])
 
@@ -176,12 +375,11 @@ function drawLegacy(
     const here = personPoint(state, person)
     const member = batch.find((item) => item.person.id === person.id)
     const tone = !person.qualified || person.kind === "bystander" ? "quiet" : member?.tier ?? "normal"
-    const label = person.id === selfId ? "你" : tailOf(person.id)
     add(
       here.lat,
       here.lon,
-      `<i class="dot person ${tone}"></i><em>${label}</em>`,
-      `${person.name}是示範人員。地圖上顯示 ${tailOf(person.id)}。沒有谷歌地圖連結。`,
+      `<i class="dot person ${tone}"></i><em>${tailOf(person.id)}</em>`,
+      `${tailOf(person.id)} 是模擬電話末三碼。沒有谷歌地圖連結。`,
     )
   }
 }

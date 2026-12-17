@@ -71,7 +71,7 @@ export function SandboxAider({ state, dispatch }: { state: State; dispatch: Disp
         {person.name}
         <span className="tail"> 地圖上顯示 {tailOf(person.id)}</span>
       </h2>
-      <p>這是模擬人員，不是真實登記的急救員。這一頁看得到自己的名字。地圖上只給別人看末三碼。</p>
+      <p>這是模擬人員，不是真實登記的急救員。名字只寫在這段本人資料。地圖標記只顯示末三碼和反應。</p>
       <div className="tabs" role="tablist" aria-label="換一位急救員">
         {AIDERS.map((id) => {
           const item = PEOPLE.find((person) => person.id === id)
