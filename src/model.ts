@@ -6,13 +6,12 @@ import {
   suggestedAed,
   tierLabel,
 } from "./data.ts"
+import type { Locate } from "./geo.ts"
 import {
-  type Point,
   type Slot,
   clockLabel,
   headingOf,
   metersBetween,
-  minutesAway,
   pathPoint,
   qualifiedAiders,
   slotFor,
@@ -30,9 +29,7 @@ export interface LogItem {
   text: string
 }
 
-export interface Depart {
-  x: number
-  y: number
+export interface Depart extends Locate {
   tick: number
   target: "spot" | "aed"
 }
@@ -94,7 +91,7 @@ export type Action =
 export const initialState: State = {
   screen: "intro",
   sender: "bystander",
-  spotId: "gate",
+  spotId: "floor",
   alarm: "none",
   role: "scene",
   selectedId: "lam",
@@ -137,6 +134,13 @@ function batchSize(state: State): number {
   return state.expanded ? 16 : 10
 }
 
+function follow(state: State): State {
+  if (state.alarm === "none") return state
+  const ids = takeIds(state, batchSize(state))
+  const selectedId = ids.includes(state.selectedId) ? state.selectedId : (ids[0] ?? state.selectedId)
+  return { ...state, batchIds: ids, selectedId }
+}
+
 export function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "start":
@@ -162,9 +166,9 @@ export function reduce(state: State, action: Action): State {
       return { ...state, sheet: action.open }
     case "tick":
       if (!state.playing) return state
-      return { ...state, tick: state.tick + 1 }
+      return follow({ ...state, tick: state.tick + 1 })
     case "step":
-      return { ...state, tick: state.tick + 1 }
+      return follow({ ...state, tick: state.tick + 1 })
     case "play":
       return { ...state, playing: action.on }
     case "role":
@@ -175,10 +179,11 @@ export function reduce(state: State, action: Action): State {
       if (!personById(action.id)) return state
       return { ...state, selectedId: action.id }
     case "spot": {
-      if (action.id !== "gate" && action.id !== "crossing" && action.id !== "exit") return state
+      if (action.id !== "floor" && action.id !== "lobby" && action.id !== "street") return state
       if (action.id === state.spotId) return state
-      if (state.alarm === "none") return { ...state, spotId: action.id }
-      return log(state, `位置改為${spotById(action.id).name}。最近的人要按新位置再看。`, { spotId: action.id })
+      const moved = { ...state, spotId: action.id }
+      if (state.alarm === "none") return moved
+      return follow(log(moved, `患者位置改為${spotById(action.id).name}。上樓時間按這個對照重算。`, { spotId: action.id }))
     }
     case "send": {
       const draft: State = { ...state, alarm: "full", expanded: false }
@@ -372,21 +377,23 @@ export function isAccepted(state: State, id: string): boolean {
   return kind === "going" || kind === "fetching"
 }
 
-export function personPoint(state: State, person: Person): Point {
+export function personPoint(state: State, person: Person): Locate {
   const ride = state.depart[person.id]
   const response = responseOf(state, person.id)
   if (ride && (response === "going" || response === "fetching")) {
     const target = ride.target === "aed" ? suggestedAed() : spotById(state.spotId)
-    return travelPoint(ride, target, ride.tick, state.tick)
+    const span = Math.max(1, Math.round(ride.walkSec / 15))
+    return travelPoint(ride, target, ride.tick, state.tick, span)
   }
   return pathPoint(person, state.tick)
 }
 
 export interface Ranked {
   person: Person
-  x: number
-  y: number
+  lat: number
+  lon: number
   meters: number
+  walkSec: number
 }
 
 export function rankedQualified(state: State): Ranked[] {
@@ -394,9 +401,9 @@ export function rankedQualified(state: State): Ranked[] {
   return qualifiedAiders()
     .map((person) => {
       const pos = personPoint(state, person)
-      return { person, x: pos.x, y: pos.y, meters: metersBetween(pos, spot) }
+      return { person, lat: pos.lat, lon: pos.lon, meters: metersBetween(pos, spot), walkSec: pos.walkSec }
     })
-    .sort((a, b) => a.meters - b.meters || a.person.id.localeCompare(b.person.id))
+    .sort((a, b) => a.walkSec - b.walkSec || a.person.id.localeCompare(b.person.id))
 }
 
 export interface BatchMember extends Ranked {
@@ -418,9 +425,10 @@ export function frozenMembers(state: State): BatchMember[] {
     return [
       {
         person,
-        x: pos.x,
-        y: pos.y,
+        lat: pos.lat,
+        lon: pos.lon,
         meters: metersBetween(pos, spot),
+        walkSec: pos.walkSec,
         tier: slot?.tier ?? "normal",
         ring: slot?.ring ?? "kept",
         soft: Boolean(slot?.soft),
@@ -494,7 +502,7 @@ export function approaches(state: State): Approach[] {
       id: member.person.id,
       name: member.person.name,
       heading: headingOf(member, spot),
-      minutes: minutesAway(member.meters),
+      minutes: Math.max(1, Math.round((member.walkSec + spot.floorSec) / 60)),
       meters: member.meters,
       fetching: responseOf(state, member.person.id) === "fetching",
     }))
@@ -597,7 +605,7 @@ export function statusLine(state: State): string {
   }
   if (summary.fetching.length > 0) return `${summary.fetching.map((member) => member.person.name).join("、")}去取 AED · 現場還沒有人前往`
   if (state.expanded) return `範圍已按這一刻擴大 · 共 ${notifiedCount(state)} 人`
-  return `已按求救那一刻通知 ${notifiedCount(state)} 人 · 不是一個一個問`
+  return `按這一刻的位置通知 ${notifiedCount(state)} 人 · 不是一個一個問`
 }
 
 export interface StepButton {
@@ -629,7 +637,7 @@ export function nextStep(state: State): NextStep | null {
   if (state.screen === "locate") {
     return {
       title: "發出求救",
-      detail: "位置不準可以先改。發出時，按那一刻誰離得最近來通知。",
+      detail: "位置不準可以先改。發出之後，按當刻誰最近來通知，人一走動名單會跟著變。",
       primary: step("發出求救", [{ type: "send" }], "send-signal"),
     }
   }
@@ -660,7 +668,7 @@ export function nextStep(state: State): NextStep | null {
     if (state.role === "coord") {
       return {
         title: state.playing ? "看人怎樣走動" : "先播放，看人怎樣走動",
-        detail: "這是示範用的協調視角。人們在虛構的海傍廣場附近行走。還沒有求救。",
+        detail: "這是示範用的協調視角。模擬人員在觀塘開源道一帶走動。還沒有求救。",
         primary: state.playing
           ? step("請路人發出一次求救", [{ type: "begin-call", sender: "bystander" }])
           : step("播放人物走動", [{ type: "play", on: true }]),
@@ -764,8 +772,8 @@ export function nextStep(state: State): NextStep | null {
     }
     if (!accepted && !state.expanded) {
       return {
-        title: "這一批是求救發出那一刻的位置",
-        detail: "播放或按下一刻，人就會走動。走開或走近之後，可以重算。",
+        title: "這一批按這一刻的位置",
+        detail: "人在走，通知名單會跟著更新。近的較響，遠的較輕。",
         primary: step(`打開${frozenMembers(state)[0]?.person.name ?? "急救員"}的手機`, openAider(state.batchIds[0] ?? "lam"), "open-aider"),
         secondary: step("如果一直沒有人說會去", [{ type: "expand" }], "expand"),
       }
@@ -879,7 +887,7 @@ export function nextStep(state: State): NextStep | null {
   const first = frozenMembers(state)[0]
   return {
     title: "去看最近一位急救員的手機",
-    detail: "這一批是求救發出那一刻、按距離同時通知的。近的較響，遠的較輕。人還在走動。",
+    detail: "這一批按這一刻的步行時間同時通知。近的較響，遠的較輕。人一走動，名單會跟著變。",
     primary: step(`打開${first?.person.name ?? "急救員"}的手機`, openAider(first?.person.id ?? "lam"), "open-aider"),
     secondary: !state.expanded ? step("如果一直沒有人說會去", [{ type: "expand" }], "expand") : step("看人們怎樣移動", [{ type: "role", role: "coord" }]),
   }

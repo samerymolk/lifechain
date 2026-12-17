@@ -1,5 +1,6 @@
 import { type Dispatch } from "react"
-import { AEDS, ORGS, PEOPLE, suggestedAed, tierLabel } from "./data.ts"
+import { AEDS, BUILDING, HOSPITAL, ORGS, PEOPLE, googleHref, suggestedAed, tierLabel } from "./data.ts"
+import { ROUTES } from "./routes.ts"
 import { clockLabel, metersBetween } from "./motion.ts"
 import {
   type Action,
@@ -19,7 +20,9 @@ import {
   spotOf,
   witness,
 } from "./model.ts"
-import { Assume, Disclaimer, PlaceList, Who } from "./bits.tsx"
+import { Assume, Disclaimer, PlaceLinks, PlaceList, Who } from "./bits.tsx"
+import { RescueTime } from "./RescueTime.tsx"
+import { formatSpan } from "./geo.ts"
 import { MapView } from "./MapView.tsx"
 
 function Coming({ state }: { state: State }) {
@@ -36,11 +39,11 @@ function Coming({ state }: { state: State }) {
   return (
     <section className="claim-status" data-testid="claim-status">
       <h2>有人說會來</h2>
-      <p>下面是大致方向和時間，不是他們的即時位置。</p>
+      <p>下面是大致方向和大約還要多久，不是他們的即時位置，也沒有把每個人畫在公開地圖上。</p>
       {rows.map((row) => (
         <p key={row.id} data-testid={`approach-${row.id}`}>
           {row.name}
-          {row.fetching ? " 去取 AED" : " 正在過來"} · 從{row.heading}方 · 大約還要 {row.minutes} 分鐘
+          {row.fetching ? " 去取 AED" : " 正在過來"} · 從{row.heading}方 · 大約還要 {row.minutes} 分鐘（含假設的上樓時間，若這次在 8 樓）
         </p>
       ))}
     </section>
@@ -58,7 +61,7 @@ export function NeedView({ state, dispatch }: { state: State; dispatch: Dispatch
       </p>
       {state.alarm === "none" ? (
         <>
-          <p>位置不準就先改，再發出。發出的那一刻，才計算誰最近。</p>
+          <p>位置不準就先改，再發出。發出之後按當刻誰最近通知，人一走動名單會跟著變。</p>
           <PlaceList state={state} dispatch={dispatch} />
           <button type="button" className="primary" data-testid="send-signal" onClick={() => dispatch({ type: "send" })}>
             發出求救
@@ -85,14 +88,14 @@ export function SceneView({ state, dispatch }: { state: State; dispatch: Dispatc
   const summary = claimSummary(state)
   const accepted = [...summary.going, ...summary.fetching]
   const next = witness(state)
-  const aeds = AEDS.map((aed) => ({ aed, meters: metersBetween(aed, spot) })).sort((a, b) => a.meters - b.meters)
+  const aeds = AEDS.map((aed) => ({ aed })).sort((a, b) => a.aed.walkSec - b.aed.walkSec)
   return (
     <div data-testid="role-scene">
       <Who>{state.alarm === "soft" ? "你正在看：手錶佩戴者附近的人" : "你正在看：現場的人"}</Who>
       {state.alarm === "none" ? (
         <>
           <h2>有人倒下了</h2>
-          <p>你在虛構的海傍廣場。位置不準可以先改，再發出求救。</p>
+          <p>你在觀塘開源道 62 號駱駝漆大廈第一座。這是示範情景，並非真實事件。預設在 8 樓。可改成地面或街上，用來對照上樓要多久。</p>
           <PlaceList state={state} dispatch={dispatch} />
           <button type="button" className="primary" data-testid="send-signal" onClick={() => dispatch({ type: "send" })}>
             發出求救
@@ -164,24 +167,39 @@ export function SceneView({ state, dispatch }: { state: State; dispatch: Dispatc
           </section>
           <section className="aed-list" data-testid="aed-list">
             <h2>附近的 AED</h2>
-            <p className="fine">按現在的求救點由近到遠排列。近，不代表拿得到。要看時段、有沒有上鎖、資料舊不舊。這些機構都是虛構的。</p>
-            {aeds.map(({ aed, meters }) => (
+            <p className="fine">按步行路線由近到遠。近，不代表拿得到。來源是消防處公開登記，沒有人同意接入。</p>
+            {aeds.map(({ aed }) => (
               <article key={aed.id} className={`aed-card status-${aed.status}`} data-testid={`aed-${aed.id}`}>
                 <header>
                   <h3>{aed.name}</h3>
                   <span>{aed.tag}</span>
                 </header>
-                <p className="meters">約 {meters} 米 · 來源：{aed.source}</p>
+                <p className="meters">
+                  步行約 {formatSpan(aed.walkSec)} · 路線 {aed.walkM} 米 · 直線約 {metersBetween(aed, spot)} 米
+                </p>
+                <p>來源：{aed.source}</p>
                 <p>{aed.detail}</p>
-                <p className="fine">資料更新：{state.aedChecked[aed.id] ? "場地剛剛在示範裡核對過，仍不保證拿得到。" : aed.updated}</p>
+                <p className="fine">資料：{state.aedChecked[aed.id] ? "場地剛剛在示範裡核對過，仍不保證拿得到。" : aed.updated}</p>
+                <p>
+                  <a href={googleHref(aed) ?? undefined} target="_blank" rel="noopener noreferrer">
+                    在谷歌地圖打開
+                  </a>
+                </p>
               </article>
             ))}
             <button type="button" className="quiet" data-testid="aed-here" aria-pressed={state.aedHere} onClick={() => dispatch({ type: "toggle", key: "aedHere" })}>
               {state.aedHere ? "已記下：AED 帶到了" : "AED 已經帶到現場"}
             </button>
           </section>
-          <MapView state={state} dispatch={dispatch} mode="public" />
-          <p className="fine">這張圖只有求救點和 AED。急救員的即時位置沒有畫出來。</p>
+          <MapView state={state} mode="public" />
+          <p className="fine">這張圖只有求救點、AED 和消防局。急救員的即時位置沒有畫出來。底圖 © OpenStreetMap 貢獻者。點地點可在新分頁打開谷歌地圖。</p>
+          <PlaceLinks />
+          <p className="fine">地面大堂的管理處或保安可以幫忙開門。房號未核實，沒有谷歌座標連結，也沒有聯絡這幢大廈。</p>
+          <RescueTime
+            walkSec={rankedQualified(state)[0]?.walkSec ?? 0}
+            floorSec={spot.floorSec}
+            name={rankedQualified(state)[0]?.person.name ?? "最近的人"}
+          />
           <details className="correct">
             <summary>位置不準？改正</summary>
             <PlaceList state={state} dispatch={dispatch} />
@@ -247,7 +265,7 @@ export function AiderPhone({ state, dispatch }: { state: State; dispatch: Dispat
           人們正在走動。若這一刻有人求救，最近的是{nearest?.person.name}，約 {nearest?.meters} 米，會和其他近的人同時收到通知。
         </p>
         <p data-testid="would-notify">{nearest?.person.name}</p>
-        <MapView state={state} dispatch={dispatch} mode="self" selfId={nearest?.person.id} />
+        <MapView state={state} mode="self" selfId={nearest?.person.id} />
         <p className="fine">這張圖只放最近這一位自己的位置，用來示意匹配。不是路人看得到的公開地圖。</p>
         <Disclaimer />
       </div>
@@ -298,7 +316,7 @@ export function AiderPhone({ state, dispatch }: { state: State; dispatch: Dispat
         ))}
         {member && (
           <p className="where" data-testid="incident-place">
-            {spot.name} · 約 {member.meters} 米
+            {spot.name} · 步行約 {Math.round(member.walkSec)} 秒
           </p>
         )}
         {!member && here && <p className="where">你現在約 {here.meters} 米。這一刻的通知名單裡沒有你。</p>}
@@ -356,7 +374,7 @@ export function AiderPhone({ state, dispatch }: { state: State; dispatch: Dispat
           <div className="route-bar" aria-hidden="true">
             <span>你</span>
             <i />
-            <span>{member.meters} 米</span>
+            <span>{Math.round(member.walkSec)} 秒</span>
             <i />
             <span>求救點</span>
           </div>
@@ -366,7 +384,7 @@ export function AiderPhone({ state, dispatch }: { state: State; dispatch: Dispat
             若要取 AED，建議先去{suggestedAed().name}。來源：{suggestedAed().source}。{suggestedAed().tag}。離得近的機器不一定拿得到。
           </p>
         )}
-        <MapView state={state} dispatch={dispatch} mode="self" selfId={person.id} />
+        <MapView state={state} mode="self" selfId={person.id} />
         <p className="fine">這張圖只顯示你自己和求救點、AED。其他急救員的即時位置不會出現在你的手機上，也不會公開給路人。</p>
         {(mine === "going" || mine === "fetching") && <p className="fine">按了到達也不會有徽章。要等現場的另一個人確認。</p>}
         <p className="fine">
@@ -387,8 +405,11 @@ export function CoordView({ state, dispatch }: { state: State; dispatch: Dispatc
     <div data-testid="role-coord">
       <Who>你正在看：整張圖</Who>
       <h2>人們正在走動</h2>
-      <p className="note">這是示範用的協調視角，不是路人的手機。人物和位置都是虛構的。急救員的即時位置只在這裡用來匹配。</p>
-      <MapView state={state} dispatch={dispatch} mode="coord" />
+      <p className="note">這是示範用的協調視角，不是路人的手機。人物是模擬的，不是真實登記的急救員。即時位置只在這裡用來匹配。</p>
+      <MapView state={state} mode="coord" />
+      <p className="fine map-credit">
+        底圖 © OpenStreetMap 貢獻者。圓點可點開說明，名字在下面的名單。步行和行車路線來自 FOSSGIS 公開路由（routing.openstreetmap.de），2026-12-17 查詢。綠線是取 AED 的步行，藍虛線是到正門的普通行車估計，不是調度。醫院在北面，可拖動地圖查看。
+      </p>
       <div className="legend">
         <span><i className="swatch high" />高度警報</span>
         <span><i className="swatch strong" />較強通知</span>
@@ -396,10 +417,15 @@ export function CoordView({ state, dispatch }: { state: State; dispatch: Dispatc
         <span><i className="swatch quiet" />路人或資格過期</span>
         <span><i className="swatch aed" />AED，固定不動</span>
       </div>
-      <p data-testid="live-nearest">這一刻最近的是{live[0]?.person.name}，約 {live[0]?.meters} 米。</p>
+      <p data-testid="live-nearest">
+        這一刻步行最近的是{live[0]?.person.name}，路線約 {Math.round(live[0]?.walkSec ?? 0)} 秒，直線約 {live[0]?.meters ?? 0} 米。
+      </p>
+      <p className="fine" data-testid="batch-live">
+        通知名單隨人員移動，按當刻的步行時間自動更新。步行時間用已查的路線，人在兩點之間時按比例估計。
+      </p>
       {frozen.length > 0 && (
         <p data-testid="frozen-note">
-          通知出去的那一刻（{clockLabel(state.batchTick)}）第一位是{frozen[0].person.name}。人還在走，所以現在的距離會變。
+          這一刻第一位是{frozen[0].person.name}。示範時間 {clockLabel(state.tick)}。
         </p>
       )}
       {drift.length > 0 && (
@@ -419,7 +445,7 @@ export function CoordView({ state, dispatch }: { state: State; dispatch: Dispatc
           <div className="batch-banner">
             <strong>{state.alarm === "soft" ? "同一秒送出，但不是高度警報" : "同一秒送出，不是一個一個問"}</strong>
             <span>
-              {state.expanded ? `按擴大那一刻，共 ${frozen.length} 人` : `求救那一刻通知 ${frozen.length} 人`}
+              {state.expanded ? `範圍已擴大，按這一刻共 ${frozen.length} 人` : `按這一刻的位置，通知 ${frozen.length} 人`}
             </span>
           </div>
           <ul>
@@ -438,7 +464,7 @@ export function CoordView({ state, dispatch }: { state: State; dispatch: Dispatc
                     <span className={`tier-dot tier-${state.alarm === "soft" ? "soft" : member.tier}`} />
                     <span className="pname">{member.person.name}</span>
                     <span className="pmeta">
-                      現在約 {member.meters} 米
+                      步行約 {Math.round(member.walkSec)} 秒
                       {member.ring === "wider" ? " · 外圈" : ""}
                     </span>
                     <span className={`pstate kind-${kind}`}>{responseLabel(kind, state.alarm)}</span>
@@ -455,12 +481,16 @@ export function CoordView({ state, dispatch }: { state: State; dispatch: Dispatc
         <ol className="live-rank" data-testid="live-rank">
           {rankedQualified(state).map((row) => (
             <li key={row.person.id} data-testid={`rank-${row.person.id}`}>
-              {row.person.name} · {row.meters} 米
+              {row.person.name} · {Math.round(row.walkSec)} 秒
             </li>
           ))}
         </ol>
       </details>
-      <Assume>10 人、3／3／4 的分級，以及 45 秒，都是試行假設。人在移動，所以這一批按當刻位置計算，尚未定案。</Assume>
+      <RescueTime walkSec={live[0]?.walkSec ?? 0} floorSec={spotOf(state).floorSec} name={live[0]?.person.name ?? "最近的人"} />
+      <h3>真實地點</h3>
+      <p className="fine">模擬人員沒有谷歌地圖連結。大廈管理處的房號未核實，所以也不附座標連結。沒有聯絡這些地方，沒有人同意接入。</p>
+      <PlaceLinks />
+      <Assume>10 人、3／3／4 的分級，以及 45 秒，都是試行假設。名單隨人移動自動更新，尚未定案。</Assume>
       <Disclaimer />
     </div>
   )
@@ -474,7 +504,7 @@ export function AedDesk({ state, dispatch }: { state: State; dispatch: Dispatch<
     <div data-testid="role-aed">
       <Who>你正在看：AED 場地</Who>
       <h2>我負責的機器</h2>
-      <p>選一個虛構的場地或資料來源。你只看到自己的 AED：位置、來源、能不能用、最後更新。</p>
+      <p>選一個公開登記裡的場地。你只看到該處的 AED：位置、來源、能不能用、最後更新。沒有人同意接入。</p>
       <div className="spots" role="tablist" aria-label="場地">
         {ORGS.map((item) => (
           <button key={item.id} type="button" aria-pressed={item.id === org.id} data-testid={`org-${item.id}`} onClick={() => dispatch({ type: "org", id: item.id })}>
@@ -483,7 +513,7 @@ export function AedDesk({ state, dispatch }: { state: State; dispatch: Dispatch<
         ))}
       </div>
       <p className="fine">{org.who}。沒有任何組織同意接入。</p>
-      <MapView state={state} dispatch={dispatch} mode="aed" />
+      <MapView state={state} mode="aed" />
       {mine.map((aed) => (
         <article key={aed.id} className={`aed-card status-${aed.status}`} data-testid={`desk-${aed.id}`}>
           <header>
@@ -493,7 +523,14 @@ export function AedDesk({ state, dispatch }: { state: State; dispatch: Dispatch<
           <p>來源：{aed.source}</p>
           <p>{aed.detail}</p>
           <p>最後更新：{state.aedChecked[aed.id] ? `示範 ${clockLabel(state.tick)} 剛剛核對` : aed.updated}</p>
-          <p className="meters">距離目前求救點約 {metersBetween(aed, spot)} 米。近，不代表拿得到。</p>
+          <p className="meters">
+            步行約 {formatSpan(aed.walkSec)}（路線 {aed.walkM} 米）。直線約 {metersBetween(aed, spot)} 米。近，不代表拿得到。
+          </p>
+          <p>
+            <a href={googleHref(aed) ?? undefined} target="_blank" rel="noopener noreferrer">
+              在谷歌地圖打開
+            </a>
+          </p>
           <button type="button" className="secondary" data-testid={`check-${aed.id}`} onClick={() => dispatch({ type: "check-aed", id: aed.id })}>
             {state.aedChecked[aed.id] ? "已核對，仍不保證拿得到" : "我剛核對過，機器還在"}
           </button>
@@ -520,7 +557,7 @@ export function HandoverView({ state, dispatch }: { state: State; dispatch: Disp
         <article className="form">
           <h2>現場紀錄</h2>
           <p>救護車由消防處經 999 調派。這張表只說明已經做過的事，不指揮救護車。本示範沒有接入消防處。</p>
-          <MapView state={state} dispatch={dispatch} mode="public" />
+          <MapView state={state} mode="public" />
           <dl className="facts">
             <div>
               <dt>何時</dt>
@@ -530,7 +567,9 @@ export function HandoverView({ state, dispatch }: { state: State; dispatch: Disp
             </div>
             <div>
               <dt>位置</dt>
-              <dd>{spotOf(state).name}（虛構）</dd>
+              <dd>
+                {BUILDING.name} {BUILDING.address} · {spotOf(state).name}。示範情景，並非真實事件。送到{HOSPITAL.name}的普通行車估計是 {formatSpan(ROUTES.hospital.sec)}、{ROUTES.hospital.meters} 米，不是調度。
+              </dd>
             </div>
             <div>
               <dt>信號</dt>
@@ -557,7 +596,12 @@ export function HandoverView({ state, dispatch }: { state: State; dispatch: Disp
               <dd>{onlyAccepted.map((row) => row.name).join("、") || "沒有"}</dd>
             </div>
           </dl>
-          <h3>時間線</h3>
+          <RescueTime
+            walkSec={rankedQualified(state)[0]?.walkSec ?? 0}
+            floorSec={spotOf(state).floorSec}
+            name={rankedQualified(state)[0]?.person.name ?? "最近的人"}
+          />
+          <h3>做過的事</h3>
           <ol className="timeline">
             {state.log.map((item, index) => (
               <li key={`${item.t}-${index}`}>

@@ -181,7 +181,7 @@ export default function App() {
           {step ? <NextBar step={step} dispatch={dispatch} /> : null}
           <div className="timebar" data-testid="timebar">
             <p>
-              示範時間 {clockLabel(state.tick)} · 人物在走動 · 全部虛構
+              示範時間 {clockLabel(state.tick)} · 人物在走動 · 人物是模擬的
             </p>
             <div className="time-actions">
               <button type="button" data-testid="play-toggle" aria-pressed={state.playing} onClick={() => dispatch({ type: "play", on: !state.playing })}>

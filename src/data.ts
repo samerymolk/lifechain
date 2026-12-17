@@ -1,12 +1,10 @@
+import { formatSpan, loopPath, type Waypoint } from "./geo.ts"
+import { ROUTES } from "./routes.ts"
+
 export type Tier = "high" | "strong" | "normal"
 export type Ring = "near" | "wider" | "kept"
 export type AedStatus = "likely" | "hours" | "locked" | "stale"
 export type PersonKind = "aider" | "bystander"
-
-export interface Waypoint {
-  x: number
-  y: number
-}
 
 export interface Person {
   id: string
@@ -20,14 +18,17 @@ export interface Person {
 export interface Aed {
   id: string
   name: string
+  address: string
   source: string
   orgId: string
   status: AedStatus
   tag: string
   detail: string
   updated: string
-  x: number
-  y: number
+  lat: number
+  lon: number
+  walkSec: number
+  walkM: number
   suggested?: boolean
 }
 
@@ -40,8 +41,9 @@ export interface Org {
 export interface Spot {
   id: string
   name: string
-  x: number
-  y: number
+  lat: number
+  lon: number
+  floorSec: number
 }
 
 export interface Assumption {
@@ -51,341 +53,225 @@ export interface Assumption {
   open: string
 }
 
+export interface MapPlace {
+  id: string
+  name: string
+  detail: string
+  source: string
+  lat?: number
+  lon?: number
+  query?: string
+}
+
 export const DISCLAIMER = "不代替 999，不保證有人到場，不指揮救護車。"
 
 export const DEMO_CLOCK = "星期三 20:06"
 
-export const SCALE = 16
+export const BUILDING = {
+  name: "駱駝漆大廈第一座",
+  address: "九龍觀塘開源道62號",
+  floor: "8樓",
+  lat: 22.3104784,
+  lon: 114.2251623,
+  source: "OpenStreetMap 上的「第一座 Block I」，地址與公開樓宇資料的開源道62號一致。",
+}
 
-export const SPOTS: Spot[] = [
-  { id: "gate", name: "海傍廣場外行人路", x: 40, y: 46 },
-  { id: "crossing", name: "海傍道斑馬線", x: 22, y: 46 },
-  { id: "exit", name: "澄灣里出口", x: 55, y: 30 },
+export const FIRE_STATION = {
+  name: "觀塘消防局",
+  address: "九龍觀塘道426號",
+  lat: 22.3119362,
+  lon: 114.2258592,
+  source: "OpenStreetMap 的觀塘消防局。地址與消防處公開資料的觀塘道426號一致。",
+}
+
+export const HOSPITAL = {
+  name: "基督教聯合醫院",
+  address: "九龍觀塘協和街130號",
+  lat: 22.322499,
+  lon: 114.2273794,
+  source: "OpenStreetMap 的基督教聯合醫院。",
+}
+
+export const DEPOT = {
+  name: "觀塘救護站",
+  address: "九龍觀塘道426號",
+  query: "觀塘救護站 九龍觀塘道426號",
+  source: "香港政府電話簿載明觀塘救護站的辦公室地址是觀塘道426號，與觀塘消防局同一地址。沒有另測車坑座標，所以不附經緯度連結。",
+}
+
+export const FLOOR_PARTS = [
+  { id: "door", label: "進入大廈、晚上請人開門", sec: 45 },
+  { id: "wait", label: "等客用升降機", sec: 90 },
+  { id: "ride", label: "升到 8 樓", sec: 30 },
+  { id: "hall", label: "從升降機大堂走到工場", sec: 20 },
 ]
 
+export const REACT = {
+  notice: 40,
+  call: 25,
+  accept: 20,
+  cpr: 20,
+  pad: 70,
+  pickup: 30,
+  crewPrep: 60,
+}
+
+export const SPOTS: Spot[] = [
+  { id: "floor", name: "8 樓工場內", lat: BUILDING.lat, lon: BUILDING.lon, floorSec: FLOOR_PARTS.reduce((sum, part) => sum + part.sec, 0) },
+  { id: "lobby", name: "地面大堂（對照）", lat: BUILDING.lat, lon: BUILDING.lon, floorSec: 0 },
+  { id: "street", name: "大廈外行人路（對照）", lat: BUILDING.lat, lon: BUILDING.lon, floorSec: 0 },
+]
+
+function line(path: readonly (readonly [number, number])[], start: number, end: number): Waypoint[] {
+  const last = Math.max(1, path.length - 1)
+  return path.map(([lat, lon], index) => ({
+    lat,
+    lon,
+    walkSec: start + ((end - start) * index) / last,
+  }))
+}
+
+function stand(lat: number, lon: number, walkSec: number): Waypoint[] {
+  return loopPath([
+    { lat, lon, walkSec },
+    { lat: lat + 0.00007, lon: lon + 0.00004, walkSec },
+  ])
+}
+
 export const PEOPLE: Person[] = [
-  {
-    id: "lam",
-    name: "阿霖",
-    kind: "aider",
-    qualified: true,
-    speed: 3.2,
-    path: [
-      { x: 47, y: 40 },
-      { x: 47, y: 8 },
-      { x: 68, y: 10 },
-      { x: 47, y: 40 },
-    ],
-  },
-  {
-    id: "ching",
-    name: "阿晴",
-    kind: "aider",
-    qualified: true,
-    speed: 0.45,
-    path: [
-      { x: 31, y: 40 },
-      { x: 27, y: 37 },
-      { x: 33, y: 43 },
-      { x: 31, y: 40 },
-    ],
-  },
-  {
-    id: "chun",
-    name: "阿俊",
-    kind: "aider",
-    qualified: true,
-    speed: 0.4,
-    path: [
-      { x: 50, y: 58 },
-      { x: 54, y: 62 },
-      { x: 48, y: 60 },
-      { x: 50, y: 58 },
-    ],
-  },
-  {
-    id: "wai",
-    name: "阿蕙",
-    kind: "aider",
-    qualified: true,
-    speed: 0.35,
-    path: [
-      { x: 64, y: 54 },
-      { x: 68, y: 58 },
-      { x: 62, y: 57 },
-      { x: 64, y: 54 },
-    ],
-  },
-  {
-    id: "bok",
-    name: "阿博",
-    kind: "aider",
-    qualified: true,
-    speed: 0.4,
-    path: [
-      { x: 18, y: 66 },
-      { x: 14, y: 70 },
-      { x: 20, y: 69 },
-      { x: 18, y: 66 },
-    ],
-  },
-  {
-    id: "yu",
-    name: "阿瑜",
-    kind: "aider",
-    qualified: true,
-    speed: 0.35,
-    path: [
-      { x: 58, y: 72 },
-      { x: 62, y: 76 },
-      { x: 56, y: 74 },
-      { x: 58, y: 72 },
-    ],
-  },
-  {
-    id: "chi",
-    name: "阿志",
-    kind: "aider",
-    qualified: true,
-    speed: 0.3,
-    path: [
-      { x: 12, y: 28 },
-      { x: 8, y: 24 },
-      { x: 14, y: 26 },
-      { x: 12, y: 28 },
-    ],
-  },
-  {
-    id: "mei",
-    name: "阿美",
-    kind: "aider",
-    qualified: true,
-    speed: 0.35,
-    path: [
-      { x: 80, y: 40 },
-      { x: 86, y: 44 },
-      { x: 82, y: 36 },
-      { x: 80, y: 40 },
-    ],
-  },
-  {
-    id: "hong",
-    name: "阿康",
-    kind: "aider",
-    qualified: true,
-    speed: 0.3,
-    path: [
-      { x: 16, y: 84 },
-      { x: 12, y: 88 },
-      { x: 18, y: 86 },
-      { x: 16, y: 84 },
-    ],
-  },
-  {
-    id: "tung",
-    name: "阿彤",
-    kind: "aider",
-    qualified: true,
-    speed: 0.3,
-    path: [
-      { x: 84, y: 20 },
-      { x: 90, y: 16 },
-      { x: 86, y: 24 },
-      { x: 84, y: 20 },
-    ],
-  },
-  {
-    id: "hei",
-    name: "阿希",
-    kind: "aider",
-    qualified: true,
-    speed: 4.4,
-    path: [
-      { x: 2, y: 4 },
-      { x: 36, y: 34 },
-      { x: 2, y: 4 },
-    ],
-  },
-  {
-    id: "long",
-    name: "阿朗",
-    kind: "aider",
-    qualified: true,
-    speed: 0.25,
-    path: [
-      { x: 96, y: 8 },
-      { x: 92, y: 12 },
-      { x: 96, y: 8 },
-    ],
-  },
-  {
-    id: "si",
-    name: "阿詩",
-    kind: "aider",
-    qualified: true,
-    speed: 0.25,
-    path: [
-      { x: 2, y: 96 },
-      { x: 8, y: 92 },
-      { x: 2, y: 96 },
-    ],
-  },
-  {
-    id: "jit",
-    name: "阿哲",
-    kind: "aider",
-    qualified: true,
-    speed: 0.25,
-    path: [
-      { x: 98, y: 72 },
-      { x: 94, y: 78 },
-      { x: 98, y: 72 },
-    ],
-  },
-  {
-    id: "chi2",
-    name: "阿慈",
-    kind: "aider",
-    qualified: true,
-    speed: 0.25,
-    path: [
-      { x: 8, y: 98 },
-      { x: 14, y: 94 },
-      { x: 8, y: 98 },
-    ],
-  },
-  {
-    id: "hang",
-    name: "阿行",
-    kind: "aider",
-    qualified: true,
-    speed: 0.25,
-    path: [
-      { x: 92, y: 98 },
-      { x: 86, y: 94 },
-      { x: 92, y: 98 },
-    ],
-  },
-  {
-    id: "loi",
-    name: "阿來",
-    kind: "aider",
-    qualified: false,
-    speed: 0.4,
-    path: [
-      { x: 70, y: 48 },
-      { x: 74, y: 52 },
-      { x: 68, y: 50 },
-      { x: 70, y: 48 },
-    ],
-  },
-  {
-    id: "ban",
-    name: "阿彬",
-    kind: "bystander",
-    qualified: false,
-    speed: 1.1,
-    path: [
-      { x: 34, y: 50 },
-      { x: 48, y: 50 },
-      { x: 34, y: 50 },
-    ],
-  },
-  {
-    id: "sui",
-    name: "阿瑞",
-    kind: "bystander",
-    qualified: false,
-    speed: 0.9,
-    path: [
-      { x: 44, y: 48 },
-      { x: 38, y: 42 },
-      { x: 44, y: 48 },
-    ],
-  },
-  {
-    id: "pak",
-    name: "阿柏",
-    kind: "bystander",
-    qualified: false,
-    speed: 0.8,
-    path: [
-      { x: 26, y: 44 },
-      { x: 22, y: 52 },
-      { x: 26, y: 44 },
-    ],
-  },
+  { id: "lam", name: "阿霖", kind: "aider", qualified: true, speed: 20, path: loopPath(line(ROUTES.lam.path, 41, 270)) },
+  { id: "ching", name: "阿晴", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22561, 95) },
+  { id: "chun", name: "阿俊", kind: "aider", qualified: true, speed: 8, path: stand(22.3102, 114.2244, 113) },
+  { id: "hang", name: "阿行", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22606, 116) },
+  { id: "wai", name: "阿蕙", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22516, 120) },
+  { id: "bok", name: "阿博", kind: "aider", qualified: true, speed: 8, path: stand(22.31048, 114.22606, 122) },
+  { id: "yu", name: "阿瑜", kind: "aider", qualified: true, speed: 8, path: stand(22.31093, 114.22606, 133) },
+  { id: "chi", name: "阿志", kind: "aider", qualified: true, speed: 8, path: stand(22.31183, 114.22606, 159) },
+  { id: "mei", name: "阿美", kind: "aider", qualified: true, speed: 8, path: stand(22.31048, 114.22651, 164) },
+  { id: "hong", name: "阿康", kind: "aider", qualified: true, speed: 8, path: stand(22.31183, 114.22651, 169) },
+  { id: "tung", name: "阿彤", kind: "aider", qualified: true, speed: 8, path: stand(22.31093, 114.22651, 174) },
+  { id: "jit", name: "阿哲", kind: "aider", qualified: true, speed: 8, path: stand(22.3099, 114.2252, 176) },
+  { id: "chi2", name: "阿慈", kind: "aider", qualified: true, speed: 8, path: stand(22.3095, 114.2249, 174) },
+  { id: "hei", name: "阿希", kind: "aider", qualified: true, speed: 28, path: loopPath(line(ROUTES.hei.path, 355, 120)) },
+  { id: "long", name: "阿朗", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22696, 226) },
+  { id: "si", name: "阿詩", kind: "aider", qualified: true, speed: 8, path: stand(22.31318, 114.22606, 379) },
+  { id: "loi", name: "阿來", kind: "aider", qualified: false, speed: 8, path: stand(22.31093, 114.22561, 77) },
+  { id: "ban", name: "阿彬", kind: "bystander", qualified: false, speed: 12, path: stand(22.31048, 114.22561, 23) },
+  { id: "sui", name: "阿瑞", kind: "bystander", qualified: false, speed: 10, path: stand(22.3107, 114.2254, 60) },
 ]
 
 export const ORGS: Org[] = [
-  { id: "property", name: "海傍物業", who: "虛構場地，沒有同意提供資料" },
-  { id: "sample", name: "社區點樣例", who: "虛構資料集，不是官方清單" },
-  { id: "office", name: "澄灣商業", who: "虛構場地，沒有同意提供資料" },
-  { id: "school", name: "澄灣書院", who: "虛構場地，沒有同意提供資料" },
-  { id: "import", name: "舊地圖匯入", who: "虛構的舊資料，不是現成清單" },
+  { id: "fs", name: "觀塘消防局", who: "這台在消防處 CARE 公開登記。沒有聯絡消防處，也沒有人同意接入" },
+  { id: "mtr", name: "觀塘站", who: "這台在消防處 CARE 公開登記。沒有聯絡港鐵，也沒有人同意接入" },
+  { id: "prince", name: "王子大廈", who: "這台在消防處 CARE 公開登記。沒有聯絡這幢大廈，也沒有人同意接入" },
 ]
+
+const AED_SOURCE = "消防處中央 AED 登記（CARE）公開資料，2026-12-17 下載"
 
 export const AEDS: Aed[] = [
   {
-    id: "mall",
-    name: "海傍廣場 2 樓服務台",
-    source: "示範機構「海傍物業」（虛構）",
-    orgId: "property",
-    status: "hours",
-    tag: "時段內，但要取匙",
-    detail: "開放時間寫著 10:00–22:00。機器在服務台裡，要向櫃檯取匙。現在是示範的晚上八點，仍在時段內，但不保證拿得到。",
-    updated: "三星期前",
-    x: 36,
-    y: 30,
-  },
-  {
-    id: "kiosk",
-    name: "澄灣里街站",
-    source: "示範資料「社區點樣例」（虛構，非官方清單）",
-    orgId: "sample",
+    id: "fs",
+    name: "觀塘消防局正門入口外",
+    address: "九龍觀塘道426號",
+    source: AED_SOURCE,
+    orgId: "fs",
     status: "likely",
-    tag: "較可能取到",
-    detail: "樣例寫明公眾可取，上週有人看過。仍然不保證一定在原位。這次若要派人去取，示範會先建議這台。",
-    updated: "上週",
-    x: 60,
-    y: 34,
+    tag: "街上 · 任何人可取 · 登記沒寫時段",
+    detail: "登記寫明在正門入口外、地面、任何人可取。沒有填服務時間，所以不保證這一刻一定拿得到。晚上仍較像是公開可到的一台。",
+    updated: "公開登記，2026-12-17 下載",
+    lat: 22.31207,
+    lon: 114.22595,
+    walkSec: ROUTES.aed_fs.sec,
+    walkM: ROUTES.aed_fs.meters,
     suggested: true,
   },
   {
-    id: "office",
-    name: "澄灣商業大堂",
-    source: "示範機構「澄灣商業」（虛構）",
-    orgId: "office",
+    id: "prince",
+    name: "王子大廈 10 樓",
+    address: "觀塘開源道71號",
+    source: AED_SOURCE,
+    orgId: "prince",
     status: "hours",
-    tag: "可能取不到 · 已過時段",
-    detail: "只在平日 08:00–19:00 開放。示範時間是晚上八點，大堂可能已經上鎖。",
-    updated: "兩個月前",
-    x: 86,
-    y: 26,
+    tag: "更近 · 另一幢 10 樓 · 時段不明",
+    detail: "登記在播道會泉福堂（東九），10 樓，不是街上。任何人可取，但沒有寫開放時間。近，不代表晚上拿得到。",
+    updated: "公開登記，2026-12-17 下載",
+    lat: 22.31106,
+    lon: 114.22507,
+    walkSec: ROUTES.aed_prince.sec,
+    walkM: ROUTES.aed_prince.meters,
   },
   {
-    id: "school",
-    name: "澄灣書院側門",
-    source: "示範機構「澄灣書院」（虛構）",
-    orgId: "school",
-    status: "locked",
-    tag: "可能取不到 · 上鎖",
-    detail: "校園上鎖，要管理員開門。晚上和假日不開放。",
-    updated: "半年前",
-    x: 86,
-    y: 74,
+    id: "mtr",
+    name: "觀塘站大堂",
+    address: "觀塘站大堂（近客務中心）",
+    source: AED_SOURCE,
+    orgId: "mtr",
+    status: "likely",
+    tag: "車站大堂 · 不是地面 · 登記沒寫時段",
+    detail: "登記寫任何人可取，位置在大堂近客務中心，不是街面。沒有寫服務時間。星期三晚上八點多，觀塘綫通常仍有列車，是否一定取得以現場為準。",
+    updated: "公開登記，2026-12-17 下載",
+    lat: 22.31226,
+    lon: 114.22625,
+    walkSec: ROUTES.aed_mtr.sec,
+    walkM: ROUTES.aed_mtr.meters,
+  },
+]
+
+export const PLACES: MapPlace[] = [
+  {
+    id: "building",
+    name: BUILDING.name,
+    detail: `${BUILDING.address}。示範樓層是${BUILDING.floor}。示範情景，並非真實事件。`,
+    source: BUILDING.source,
+    lat: BUILDING.lat,
+    lon: BUILDING.lon,
   },
   {
-    id: "park",
-    name: "海傍公園涼亭",
-    source: "示範舊資料「地圖匯入」（虛構）",
-    orgId: "import",
-    status: "stale",
-    tag: "資料可能已不準",
-    detail: "最後檢查是 14 個月前。機器可能已搬走或不能用。不要當成確定可用。",
-    updated: "14 個月前",
-    x: 28,
-    y: 76,
+    id: "aed-fs",
+    name: "觀塘消防局正門 AED",
+    detail: "消防處公開登記的機器位置。",
+    source: AED_SOURCE,
+    lat: 22.31207,
+    lon: 114.22595,
+  },
+  {
+    id: "aed-prince",
+    name: "王子大廈 AED",
+    detail: "消防處公開登記。在另一幢大廈 10 樓。",
+    source: AED_SOURCE,
+    lat: 22.31106,
+    lon: 114.22507,
+  },
+  {
+    id: "aed-mtr",
+    name: "觀塘站大堂 AED",
+    detail: "消防處公開登記。",
+    source: AED_SOURCE,
+    lat: 22.31226,
+    lon: 114.22625,
+  },
+  {
+    id: "fire",
+    name: FIRE_STATION.name,
+    detail: FIRE_STATION.address,
+    source: FIRE_STATION.source,
+    lat: FIRE_STATION.lat,
+    lon: FIRE_STATION.lon,
+  },
+  {
+    id: "depot",
+    name: DEPOT.name,
+    detail: `${DEPOT.address}。地圖上不另放一個點，避免看起來像已實測的車坑位置。`,
+    source: DEPOT.source,
+    query: DEPOT.query,
+  },
+  {
+    id: "hospital",
+    name: HOSPITAL.name,
+    detail: `${HOSPITAL.address}。由大廈正門到醫院的普通行車估計 ${formatSpan(ROUTES.hospital.sec)}、${ROUTES.hospital.meters} 米。不是調度。`,
+    source: HOSPITAL.source,
+    lat: HOSPITAL.lat,
+    lon: HOSPITAL.lon,
   },
 ]
 
@@ -394,13 +280,13 @@ export const ASSUMPTIONS: Assumption[] = [
     n: "1",
     title: "第一個場景",
     assumption:
-      "試行假設：街上的路人或本人都能發起求救。示範發生在虛構的「海傍廣場」外，旁邊放了商場、商業大堂和書院的 AED，用來看出開放時間、上鎖和舊資料。",
-    open: "尚未決定真實試點是商場、寫字樓、學校，還是街頭。",
+      "試行假設：這次示範放在觀塘開源道62號駱駝漆大廈第一座 8 樓，用來在真實地圖上走一次協調。樓層是示範選的。街上的路人或本人都能發起求救。",
+    open: "尚未決定真實試點是工廈、商場、寫字樓、學校，還是街頭。",
   },
   {
     n: "2",
     title: "急救員資格",
-    assumption: "試行假設：畫面上的急救員都標成「已核實，仍有效」。資格過期的人這次不通知，即使他剛好走得很近。",
+    assumption: "試行假設：畫面上的急救員都是模擬人物，標成「已核實，仍有效」。資格過期的人這次不通知，即使他剛好走得很近。他們不是真實登記的急救員。",
     open: "由誰認定、哪些資格可以接入，尚未決定。",
   },
   {
@@ -414,7 +300,7 @@ export const ASSUMPTIONS: Assumption[] = [
     n: "4",
     title: "通知人數和級別",
     assumption:
-      "試行假設：人在移動。求救發出的那一刻，同時通知當時最近的約 10 人。最近 3 人高度警報，接著 3 人較強通知，其餘 4 人普通通知。人走開或有人走近之後，可以按新位置重算。約 45 秒沒有人說會去，就按那一刻的位置再通知外圈 6 人，並讓仍未回應的人再響一次。",
+      "試行假設：人在移動。通知名單隨當刻位置自動更新，同時通知最近約 10 人。最近 3 人高度警報，接著 3 人較強通知，其餘 4 人普通通知。約 45 秒沒有人說會去，就按那一刻再通知外圈，並讓仍未回應的人再響一次。",
     open: "這些數字只是試行起點，尚未定案。人多和人少的地方不必用同一個數目。",
   },
   {
@@ -455,4 +341,12 @@ export function orgById(id: string): Org {
 
 export function suggestedAed(): Aed {
   return AEDS.find((aed) => aed.suggested) ?? AEDS[0]
+}
+
+export function googleHref(place: { lat?: number; lon?: number; query?: string }): string | null {
+  if (place.lat != null && place.lon != null) {
+    return `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lon}`
+  }
+  if (place.query) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.query)}`
+  return null
 }

@@ -242,6 +242,36 @@ h3 { font-size: 1rem; }
   margin-bottom: 8px;
 }
 .timebar p { margin: 0; font-weight: 700; font-size: 0.92rem; }
+.leaflet-map { height: 440px; width: 100%; border-radius: 18px; margin: 8px 0; z-index: 0; }
+.leaflet-div-icon.map-dot { background: transparent; border: 0; width: auto !important; height: auto !important; }
+.map-dot { display: flex; gap: 4px; align-items: center; }
+.map-dot em { font-style: normal; font-size: 12px; font-weight: 800; background: white; border-radius: 999px; padding: 0 5px; }
+.map-dot .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; background: #1c1915; border: 2px solid white; }
+.map-dot .dot.aed { background: #0f6a45; }
+.map-dot .dot.fire { background: #1a456e; }
+.map-dot .dot.hospital { background: #8a5a00; }
+.map-dot .dot.incident { background: #8f2f1f; }
+.map-dot .dot.quiet, .map-dot .dot.person.quiet { background: #8a8175; }
+.map-dot .dot.person.high { background: var(--cinnabar); }
+.map-dot .dot.person.strong { background: var(--amber-bar); }
+.map-dot .dot.person.normal { background: var(--sea); }
+.map-credit, .place-links small { color: var(--muted); }
+.place-links { list-style: none; padding: 0; margin: 8px 0 16px; display: grid; gap: 8px; }
+.place-links a { font-weight: 800; }
+.rescue-totals { display: grid; gap: 8px; }
+.rescue-totals p { margin: 0; background: white; border-radius: 12px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.rescue-totals b { flex: 1 1 9rem; }
+.rescue-totals span { font-weight: 800; }
+.rescue-totals small, .rescue-list em { color: var(--amber); font-style: normal; font-weight: 800; }
+.rescue-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.rescue-list li { background: white; border-radius: 12px; padding: 8px 10px; display: grid; gap: 2px; }
+.rescue-list .kind-route { box-shadow: inset 3px 0 0 #1a456e; }
+.rescue-list .kind-assumption { box-shadow: inset 3px 0 0 #c8890a; }
+.rescue-list .kind-total { box-shadow: inset 3px 0 0 #0f6a45; }
+.rescue-list small { color: var(--muted); }
+@media (max-width: 720px) {
+  .leaflet-map { height: 300px; }
+}
 @media (max-width: 720px) {
   .timebar { padding: 6px 8px; }
   .nextbar { padding: 8px 10px; }

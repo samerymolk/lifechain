@@ -7,10 +7,10 @@ import { MapView } from "./MapView.tsx"
 export function Intro({ dispatch }: { dispatch: Dispatch<Action> }) {
   return (
     <div className="narrow" data-testid="intro">
-      <p className="kicker">一次虛構的求救</p>
-      <h1>有人倒下。附近的人在走動。</h1>
+      <p className="kicker">一次示範情景，並非真實事件</p>
+      <h1>觀塘工廈，有人突然倒下。</h1>
       <p className="lede">
-        生命鏈Samery 按這一刻誰離得最近，同時通知附近的急救員，並指出 AED 在哪裡。它不能代替 999，也不保證有人趕到。
+        生命鏈Samery 用公開地圖，按這一刻誰最近，同時通知附近的模擬急救員，並指出公開登記的 AED。它不能代替 999，也不保證有人趕到。
       </p>
       <p>請先選你是誰。每個角色只看到自己要看、要做的事。右上角可以隨時「重新看一次」。</p>
       <div className="stack">
@@ -43,7 +43,7 @@ export function Intro({ dispatch }: { dispatch: Dispatch<Action> }) {
           做完之後的紀錄
         </button>
       </div>
-      <p className="fine">手錶不會被當成已確認的心臟驟停。人物、地點和 AED 都是虛構的。</p>
+      <p className="fine">手錶不會被當成已確認的心臟驟停。人物是模擬的。地點用真實地圖，這不是真實發生的事故。</p>
       <NetworkNodes />
       <Assume>右上角「還沒決定的事」裡的六項，都只是試行假設，不是已經定案。</Assume>
       <Disclaimer />
@@ -59,18 +59,20 @@ export function Locate({ state, dispatch }: { state: State; dispatch: Dispatch<A
       <Who>{self ? "你正在看：需要幫助的人" : "你正在看：路人"}</Who>
       <h1>{self ? "我需要幫助" : "有人倒下了"}</h1>
       <p className="lede">
-        {self ? "你感到不適，想讓附近的人知道你在哪裡。" : "你在海傍廣場一帶。前面的人沒有回應。"}
+        {self
+          ? "你在觀塘開源道62號駱駝漆大廈第一座裡感到不適，想讓附近的人知道你在哪一層。"
+          : "你在觀塘開源道62號駱駝漆大廈第一座。同一層有人突然沒有反應。這是示範，不是真實事故。"}
       </p>
       <p className="place-now">
         現在的位置：<strong>{spot.name}</strong>
       </p>
-      <p>位置不準的話，先選下面其中一個。發出的那一刻，才按誰最近來通知。</p>
+      <p>位置不準的話，先選下面其中一個。發出之後按當刻誰最近通知，人一走動名單會跟著變。</p>
       <PlaceList state={state} dispatch={dispatch} />
       <button type="button" className="primary" data-testid="send-signal" onClick={() => dispatch({ type: "send" })}>
         發出求救
       </button>
       <p className="fine">最近約 10 位會在同一秒收到，不是等一個人回覆才找下一個。示範時間約 {DEMO_CLOCK}。</p>
-      <MapView state={state} dispatch={dispatch} mode="pick" />
+      <MapView state={state} mode="pick" />
       <Assume>街頭也可以由路人發起。真實第一個試點尚未決定。</Assume>
       <Disclaimer />
     </div>
@@ -104,7 +106,7 @@ export function WatchScreen({ state, dispatch }: { state: State; dispatch: Dispa
       </div>
       <p className="fine">若眼前已經有人倒下，不要等系統確認，直接打 999。</p>
       <PlaceList state={state} dispatch={dispatch} />
-      <MapView state={state} dispatch={dispatch} mode="pick" />
+      <MapView state={state} mode="pick" />
       <Assume>第一版是否包含手錶，尚未決定。這裡先把兩條路都做出來。</Assume>
       <Disclaimer />
     </div>

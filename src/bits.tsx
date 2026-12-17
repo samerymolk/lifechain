@@ -1,5 +1,5 @@
 import { type Dispatch, type ReactNode } from "react"
-import { DISCLAIMER, SPOTS } from "./data.ts"
+import { DISCLAIMER, PLACES, SPOTS, googleHref } from "./data.ts"
 import { type Action, type State } from "./model.ts"
 
 export function Who({ children }: { children: ReactNode }) {
@@ -34,6 +34,27 @@ export function NetworkNodes() {
         <span>由 999 調派，系統不指揮</span>
       </article>
     </div>
+  )
+}
+
+export function PlaceLinks() {
+  return (
+    <ul className="place-links" data-testid="place-links">
+      {PLACES.map((place) => {
+        const href = googleHref(place)
+        if (!href) return null
+        return (
+          <li key={place.id}>
+            <a href={href} target="_blank" rel="noopener noreferrer" data-testid={`gmap-${place.id}`}>
+              在谷歌地圖打開：{place.name}
+            </a>
+            <small>
+              {place.detail} {place.source}
+            </small>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
