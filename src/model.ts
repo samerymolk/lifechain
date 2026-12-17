@@ -1,20 +1,40 @@
 import {
-  AIDERS,
-  type Aider,
-  SOFT_IDS,
-  type Spot,
+  type Person,
+  type Tier,
+  personById,
   spotById,
+  suggestedAed,
+  tierLabel,
 } from "./data.ts"
+import {
+  type Point,
+  type Slot,
+  clockLabel,
+  headingOf,
+  metersBetween,
+  minutesAway,
+  pathPoint,
+  qualifiedAiders,
+  slotFor,
+  travelPoint,
+} from "./motion.ts"
 
 export type Sender = "bystander" | "self" | "watch"
 export type Screen = "intro" | "locate" | "watch" | "down" | "app"
-export type View = "scene" | "aider" | "network" | "handover" | "record"
+export type Role = "need" | "scene" | "aider" | "coord" | "aed" | "handover" | "record"
 export type ResponseKind = "none" | "refused" | "going" | "fetching"
 export type Alarm = "none" | "soft" | "full"
 
 export interface LogItem {
-  m: number
+  t: string
   text: string
+}
+
+export interface Depart {
+  x: number
+  y: number
+  tick: number
+  target: "spot" | "aed"
 }
 
 export interface State {
@@ -22,39 +42,53 @@ export interface State {
   sender: Sender
   spotId: string
   alarm: Alarm
-  view: View
+  role: Role
   selectedId: string
+  orgId: string
   responses: Record<string, ResponseKind>
   arrived: Record<string, boolean>
   verified: Record<string, boolean>
+  depart: Record<string, Depart>
   expanded: boolean
   called999: boolean
   cpr: boolean
   aedHere: boolean
+  aedChecked: Record<string, boolean>
   handedOver: boolean
   sheet: boolean
-  minute: number
   log: LogItem[]
+  tick: number
+  playing: boolean
+  batchIds: string[]
+  batchTick: number
 }
 
 export type ToggleKey = "called999" | "cpr" | "aedHere"
 
 export type Action =
   | { type: "start"; sender: Sender }
+  | { type: "open-role"; role: Role }
+  | { type: "begin-call"; sender: Sender }
   | { type: "spot"; id: string }
   | { type: "send" }
   | { type: "watch-soft" }
   | { type: "watch-confirm" }
   | { type: "watch-down" }
-  | { type: "view"; view: View }
+  | { type: "role"; role: Role }
   | { type: "select"; id: string }
+  | { type: "org"; id: string }
   | { type: "respond"; id: string; kind: Exclude<ResponseKind, "none"> }
   | { type: "arrive"; id: string }
   | { type: "verify"; id: string }
   | { type: "expand" }
+  | { type: "refresh" }
   | { type: "toggle"; key: ToggleKey }
+  | { type: "check-aed"; id: string }
   | { type: "handover" }
   | { type: "sheet"; open: boolean }
+  | { type: "tick" }
+  | { type: "step" }
+  | { type: "play"; on: boolean }
   | { type: "restart" }
 
 export const initialState: State = {
@@ -62,29 +96,45 @@ export const initialState: State = {
   sender: "bystander",
   spotId: "gate",
   alarm: "none",
-  view: "scene",
+  role: "scene",
   selectedId: "lam",
+  orgId: "property",
   responses: {},
   arrived: {},
   verified: {},
+  depart: {},
   expanded: false,
   called999: false,
   cpr: false,
   aedHere: false,
+  aedChecked: {},
   handedOver: false,
   sheet: false,
-  minute: 0,
   log: [],
+  tick: 0,
+  playing: false,
+  batchIds: [],
+  batchTick: 0,
 }
 
 function log(state: State, text: string, extra: Partial<State>): State {
-  const minute = state.minute + 1
-  return {
-    ...state,
-    ...extra,
-    minute,
-    log: [...state.log, { m: minute, text }],
+  const next = { ...state, ...extra }
+  return { ...next, log: [...state.log, { t: clockLabel(next.tick), text }] }
+}
+
+function takeIds(state: State, count: number): string[] {
+  const ids = rankedQualified(state)
+    .slice(0, count)
+    .map((row) => row.person.id)
+  for (const [id, kind] of Object.entries(state.responses)) {
+    if ((kind === "going" || kind === "fetching") && !ids.includes(id)) ids.push(id)
   }
+  return ids
+}
+
+function batchSize(state: State): number {
+  if (state.alarm === "soft") return 4
+  return state.expanded ? 16 : 10
 }
 
 export function reduce(state: State, action: Action): State {
@@ -98,134 +148,189 @@ export function reduce(state: State, action: Action): State {
       }
     case "restart":
       return { ...initialState, sheet: state.sheet }
-    case "sheet":
-      return { ...state, sheet: action.open }
-    case "spot": {
-      if (action.id !== "gate" && action.id !== "crossing" && action.id !== "exit") return state
-      if (action.id === state.spotId) return state
-      if (state.screen !== "app") return { ...state, spotId: action.id }
-      return log(state, `現場把位置改為${spotById(action.id).name}。`, {
-        spotId: action.id,
-      })
-    }
-    case "send":
+    case "open-role":
       return {
         ...initialState,
         screen: "app",
-        sender: state.sender === "watch" ? "bystander" : state.sender,
+        role: action.role,
+        playing: action.role === "coord",
+        sheet: state.sheet,
+      }
+    case "begin-call":
+      return { ...state, screen: "locate", sender: action.sender, playing: false }
+    case "sheet":
+      return { ...state, sheet: action.open }
+    case "tick":
+      if (!state.playing) return state
+      return { ...state, tick: state.tick + 1 }
+    case "step":
+      return { ...state, tick: state.tick + 1 }
+    case "play":
+      return { ...state, playing: action.on }
+    case "role":
+      return { ...state, role: action.role }
+    case "org":
+      return { ...state, orgId: action.id }
+    case "select":
+      if (!personById(action.id)) return state
+      return { ...state, selectedId: action.id }
+    case "spot": {
+      if (action.id !== "gate" && action.id !== "crossing" && action.id !== "exit") return state
+      if (action.id === state.spotId) return state
+      if (state.alarm === "none") return { ...state, spotId: action.id }
+      return log(state, `位置改為${spotById(action.id).name}。最近的人要按新位置再看。`, { spotId: action.id })
+    }
+    case "send": {
+      const draft: State = { ...state, alarm: "full", expanded: false }
+      const ids = takeIds(draft, 10)
+      const sender = state.sender === "watch" ? "bystander" : state.sender
+      return {
+        ...initialState,
+        screen: "app",
+        sender,
         spotId: state.spotId,
         alarm: "full",
-        view: "scene",
+        role: sender === "self" ? "need" : "scene",
+        selectedId: ids[0] ?? "lam",
         sheet: state.sheet,
+        tick: state.tick,
+        playing: true,
+        batchIds: ids,
+        batchTick: state.tick,
         log: [
           {
-            m: 0,
+            t: clockLabel(state.tick),
             text:
-              state.sender === "self"
-                ? "本人發出求救，並附上位置。"
-                : "路人發出求救，並附上位置。",
+              sender === "self"
+                ? "本人發出求救。按這一刻的位置，同時通知最近約 10 人。"
+                : "路人發出求救。按這一刻的位置，同時通知最近約 10 人。",
           },
         ],
       }
-    case "watch-soft":
+    }
+    case "watch-soft": {
+      const draft: State = { ...state, alarm: "soft", expanded: false }
+      const ids = takeIds(draft, 4)
       return {
         ...initialState,
         screen: "app",
         sender: "watch",
         spotId: state.spotId,
         alarm: "soft",
-        view: "scene",
+        role: "scene",
+        selectedId: ids[0] ?? "lam",
         sheet: state.sheet,
+        tick: state.tick,
+        playing: true,
+        batchIds: ids,
+        batchTick: state.tick,
         log: [
           {
-            m: 0,
-            text: "手錶發出自動信號，標成待確認。先請最近的人看一看，不用高度警報，也不當成已確認的心臟驟停。",
+            t: clockLabel(state.tick),
+            text: "手錶發出自動信號，標成待確認。只請這一刻最近的幾個人看一看，不是高度警報。",
           },
         ],
       }
+    }
     case "watch-confirm": {
-      const text =
-        "現場確認需要幫助。手錶信號這時才變成求救，並同時通知最近一批人。它本身不是已確認的心臟驟停。"
-      if (state.screen !== "app") {
+      const text = "現場確認需要幫助。按這一刻的位置通知最近一批人。手錶信號本身不是已確認的心臟驟停。"
+      if (state.screen !== "app" || state.alarm === "none") {
+        const draft: State = { ...state, alarm: "full", expanded: false }
+        const ids = takeIds(draft, 10)
         return {
           ...initialState,
           screen: "app",
           sender: "watch",
           spotId: state.spotId,
           alarm: "full",
-          view: "scene",
+          role: "scene",
+          selectedId: ids[0] ?? "lam",
           sheet: state.sheet,
-          log: [{ m: 0, text }],
+          tick: state.tick,
+          playing: true,
+          batchIds: ids,
+          batchTick: state.tick,
+          log: [{ t: clockLabel(state.tick), text }],
         }
       }
       if (state.alarm === "full") return state
-      return log(state, text, { alarm: "full", view: "scene", screen: "app" })
+      const ids = takeIds({ ...state, alarm: "full" }, 10)
+      return log(state, text, { alarm: "full", role: "scene", batchIds: ids, batchTick: state.tick, selectedId: ids[0] ?? state.selectedId })
     }
     case "watch-down":
-      return { ...state, screen: "down", alarm: "none" }
-    case "view":
-      return { ...state, view: action.view }
-    case "select":
-      if (!AIDERS.some((aider) => aider.id === action.id)) return state
-      return { ...state, selectedId: action.id }
+      return { ...state, screen: "down", alarm: "none", playing: false }
     case "respond": {
       if (state.handedOver || state.alarm === "none") return state
-      const aider = visibleAiders(state).find((item) => item.id === action.id)
-      if (!aider) return state
+      if (!state.batchIds.includes(action.id)) return state
+      const person = personById(action.id)
+      if (!person) return state
       if ((state.responses[action.id] ?? "none") === action.kind) return state
       const responses = { ...state.responses, [action.id]: action.kind }
       const arrived = { ...state.arrived }
       const verified = { ...state.verified }
+      const depart = { ...state.depart }
       if (action.kind === "refused") {
         delete arrived[action.id]
         delete verified[action.id]
+        delete depart[action.id]
+      } else {
+        const here = personPoint(state, person)
+        depart[action.id] = { ...here, tick: state.tick, target: action.kind === "fetching" ? "aed" : "spot" }
       }
       const text =
         action.kind === "refused"
-          ? `${aider.name}這次不去。沒有處分，拒絕次數也沒有上限。`
+          ? `${person.name}這次不去。沒有處分，拒絕次數也沒有上限。`
           : action.kind === "fetching"
-            ? `${aider.name}按了會去取 AED。其他人會立刻看到。`
+            ? `${person.name}按了會去取 AED。其他人會立刻看到。`
             : state.alarm === "soft"
-              ? `${aider.name}按了去看一看。這仍不是已確認的心臟驟停。`
-              : `${aider.name}按了會去。其他人會立刻看到。`
-      return log(state, text, { responses, arrived, verified })
+              ? `${person.name}按了去看一看。這仍不是已確認的心臟驟停。`
+              : `${person.name}按了會去。其他人會立刻看到。`
+      return log(state, text, { responses, arrived, verified, depart })
     }
     case "arrive": {
       if (!isAccepted(state, action.id) || state.arrived[action.id]) return state
-      const aider = AIDERS.find((item) => item.id === action.id)
-      if (!aider) return state
-      return log(
-        state,
-        `${aider.name}在自己的畫面按了到達。這還不算徽章。`,
-        { arrived: { ...state.arrived, [action.id]: true } },
-      )
+      const person = personById(action.id)
+      if (!person) return state
+      return log(state, `${person.name}在自己的畫面按了到達。這還不算徽章。`, {
+        arrived: { ...state.arrived, [action.id]: true },
+      })
     }
     case "verify": {
-      if (state.alarm !== "full" || !isAccepted(state, action.id) || state.verified[action.id]) {
-        return state
-      }
-      const aider = AIDERS.find((item) => item.id === action.id)
-      if (!aider) return state
+      if (state.alarm !== "full" || !isAccepted(state, action.id) || state.verified[action.id]) return state
+      const person = personById(action.id)
+      if (!person) return state
       const fetching = state.responses[action.id] === "fetching"
       return log(
         state,
         fetching
-          ? `現場的另一個人確認${aider.name}把 AED 帶到。這次才有徽章。`
-          : `現場的另一個人確認${aider.name}真的到了。這次才有徽章。`,
+          ? `現場的另一個人確認${person.name}把 AED 帶到。這次才有徽章。`
+          : `現場的另一個人確認${person.name}真的到了。這次才有徽章。`,
         {
           verified: { ...state.verified, [action.id]: true },
           aedHere: state.aedHere || fetching,
         },
       )
     }
+    case "refresh": {
+      if (state.alarm === "none" || state.handedOver) return state
+      const ids = takeIds(state, batchSize(state))
+      const before = new Set(state.batchIds)
+      const after = new Set(ids)
+      const entered = ids.filter((id) => !before.has(id)).map((id) => personById(id)?.name ?? id)
+      const left = state.batchIds.filter((id) => !after.has(id)).map((id) => personById(id)?.name ?? id)
+      const text = `按這一刻的位置重新通知。${entered.length ? `新近的有${entered.join("、")}。` : ""}${left.length ? `走開、這次不再通知的有${left.join("、")}。` : "這一批的人沒有換，警報級別已按新距離調整。"}仍是同一批同時送出，不是一個一個問。`
+      return log(state, text, { batchIds: ids, batchTick: state.tick, selectedId: ids.includes(state.selectedId) ? state.selectedId : ids[0] })
+    }
     case "expand": {
       if (state.expanded || state.alarm !== "full" || state.handedOver) return state
-      const refused = AIDERS.filter((aider) => state.responses[aider.id] === "refused").length
+      const draft = { ...state, expanded: true }
+      const ids = takeIds(draft, 16)
+      const refused = Object.values(state.responses).filter((kind) => kind === "refused").length
       const text =
         refused > 0
-          ? `短時間內沒有人說會去（${refused} 人表示不去，沒有處分）。通知範圍擴大，外圈的人同時收到。`
-          : "短時間內沒有人說會去。通知範圍擴大，外圈的人同時收到。不是改為一個一個問。"
-      return log(state, text, { expanded: true, view: "network" })
+          ? `短時間內沒有人說會去（${refused} 人表示不去，沒有處分）。按這一刻的位置擴大範圍，外圈的人同時收到。`
+          : "短時間內沒有人說會去。按這一刻的位置擴大範圍，外圈的人同時收到。不是改為一個一個問。"
+      return log(state, text, { expanded: true, batchIds: ids, batchTick: state.tick, role: "coord" })
     }
     case "toggle": {
       const key = action.key
@@ -237,16 +342,25 @@ export function reduce(state: State, action: Action): State {
       }
       return log(state, texts[key], { [key]: true })
     }
+    case "check-aed":
+      if (state.aedChecked[action.id]) return state
+      return log(state, "場地在示範裡核對了這台 AED。資料更新了，仍不保證一定拿得到。", {
+        aedChecked: { ...state.aedChecked, [action.id]: true },
+      })
     case "handover":
-      if (state.handedOver) return { ...state, view: "record" }
-      if (state.screen !== "app") return state
+      if (state.handedOver) return { ...state, role: "record" }
+      if (state.alarm === "none") return { ...state, role: "record" }
       return log(state, "救護人員到達並接手。救護車由 999 調派，不是本系統指揮。", {
         handedOver: true,
-        view: "record",
+        role: "record",
       })
     default:
       return state
   }
+}
+
+export function spotOf(state: State) {
+  return spotById(state.spotId)
 }
 
 export function responseOf(state: State, id: string): ResponseKind {
@@ -258,69 +372,167 @@ export function isAccepted(state: State, id: string): boolean {
   return kind === "going" || kind === "fetching"
 }
 
-export function visibleAiders(state: State): Aider[] {
-  if (state.alarm === "soft") {
-    return AIDERS.filter((aider) => SOFT_IDS.includes(aider.id))
+export function personPoint(state: State, person: Person): Point {
+  const ride = state.depart[person.id]
+  const response = responseOf(state, person.id)
+  if (ride && (response === "going" || response === "fetching")) {
+    const target = ride.target === "aed" ? suggestedAed() : spotById(state.spotId)
+    return travelPoint(ride, target, ride.tick, state.tick)
   }
-  return AIDERS.filter((aider) => aider.ring === "near" || state.expanded)
+  return pathPoint(person, state.tick)
 }
 
-export function selectedAider(state: State): Aider {
-  const list = visibleAiders(state)
-  return list.find((aider) => aider.id === state.selectedId) ?? list[0] ?? AIDERS[0]
+export interface Ranked {
+  person: Person
+  x: number
+  y: number
+  meters: number
 }
 
-export function spotOf(state: State): Spot {
-  return spotById(state.spotId)
+export function rankedQualified(state: State): Ranked[] {
+  const spot = spotById(state.spotId)
+  return qualifiedAiders()
+    .map((person) => {
+      const pos = personPoint(state, person)
+      return { person, x: pos.x, y: pos.y, meters: metersBetween(pos, spot) }
+    })
+    .sort((a, b) => a.meters - b.meters || a.person.id.localeCompare(b.person.id))
+}
+
+export interface BatchMember extends Ranked {
+  tier: Tier
+  ring: Slot["ring"] | "kept"
+  soft: boolean
+  index: number
+}
+
+export function frozenMembers(state: State): BatchMember[] {
+  if (state.batchIds.length === 0) return []
+  const spot = spotById(state.spotId)
+  const alarm = state.alarm === "soft" ? "soft" : "full"
+  return state.batchIds.flatMap((id, index) => {
+    const person = personById(id)
+    if (!person) return []
+    const pos = personPoint(state, person)
+    const slot = slotFor(index, alarm, state.expanded)
+    return [
+      {
+        person,
+        x: pos.x,
+        y: pos.y,
+        meters: metersBetween(pos, spot),
+        tier: slot?.tier ?? "normal",
+        ring: slot?.ring ?? "kept",
+        soft: Boolean(slot?.soft),
+        index,
+      },
+    ]
+  })
+}
+
+export function livePreview(state: State): BatchMember[] {
+  const alarm = state.alarm === "soft" ? "soft" : "full"
+  const expanded = state.alarm === "full" && state.expanded
+  const count = state.alarm === "soft" ? 4 : expanded ? 16 : 10
+  return rankedQualified(state)
+    .slice(0, count)
+    .map((row, index) => {
+      const slot = slotFor(index, alarm, expanded) ?? { tier: "normal" as const, ring: "near" as const, soft: false }
+      return { ...row, tier: slot.tier, ring: slot.ring, soft: slot.soft, index }
+    })
+}
+
+export interface DriftLine {
+  id: string
+  text: string
+}
+
+export function driftLines(state: State): DriftLine[] {
+  if (state.alarm === "none" || state.batchIds.length === 0) return []
+  const frozen = frozenMembers(state)
+  const live = livePreview(state)
+  const liveById = new Map(live.map((member) => [member.person.id, member]))
+  const frozenIds = new Set(frozen.map((member) => member.person.id))
+  const lines: DriftLine[] = []
+  for (const member of live) {
+    if (!frozenIds.has(member.person.id)) {
+      lines.push({
+        id: `in-${member.person.id}`,
+        text: `${member.person.name}走近了。若按現在位置重算，會收到${member.soft ? "「請看一看」" : tierLabel(member.tier)}。`,
+      })
+    }
+  }
+  for (const member of frozen) {
+    if (member.ring === "kept") continue
+    const now = liveById.get(member.person.id)
+    if (!now) {
+      lines.push({ id: `out-${member.person.id}`, text: `${member.person.name}走開了，已經不在最近這一批。` })
+    } else if (!member.soft && now.tier !== member.tier) {
+      lines.push({
+        id: `tier-${member.person.id}`,
+        text: `${member.person.name}的距離變了。通知出去時是${tierLabel(member.tier)}，現在重算會是${tierLabel(now.tier)}。`,
+      })
+    }
+  }
+  return lines.slice(0, 4)
+}
+
+export interface Approach {
+  id: string
+  name: string
+  heading: string
+  minutes: number
+  meters: number
+  fetching: boolean
+}
+
+export function approaches(state: State): Approach[] {
+  const spot = spotById(state.spotId)
+  return frozenMembers(state)
+    .filter((member) => isAccepted(state, member.person.id))
+    .map((member) => ({
+      id: member.person.id,
+      name: member.person.name,
+      heading: headingOf(member, spot),
+      minutes: minutesAway(member.meters),
+      meters: member.meters,
+      fetching: responseOf(state, member.person.id) === "fetching",
+    }))
+}
+
+export function selectedPerson(state: State): Person {
+  return personById(state.selectedId) ?? qualifiedAiders()[0]
+}
+
+export function memberOf(state: State, id: string): BatchMember | undefined {
+  return frozenMembers(state).find((member) => member.person.id === id)
 }
 
 export interface ClaimSummary {
-  going: Aider[]
-  fetching: Aider[]
+  going: BatchMember[]
+  fetching: BatchMember[]
   needAed: boolean
 }
 
 export function claimSummary(state: State): ClaimSummary {
-  const people = visibleAiders(state)
-  const going = people.filter((aider) => responseOf(state, aider.id) === "going")
-  const fetching = people.filter((aider) => responseOf(state, aider.id) === "fetching")
-  return {
-    going,
-    fetching,
-    needAed: state.alarm === "full" && !state.aedHere && fetching.length === 0,
-  }
+  const members = frozenMembers(state)
+  const going = members.filter((member) => responseOf(state, member.person.id) === "going")
+  const fetching = members.filter((member) => responseOf(state, member.person.id) === "fetching")
+  return { going, fetching, needAed: state.alarm === "full" && !state.aedHere && fetching.length === 0 }
 }
 
-export function witness(state: State): Aider | undefined {
-  const busy = new Set(
-    visibleAiders(state).filter((aider) => isAccepted(state, aider.id)).map((aider) => aider.id),
-  )
-  if (busy.size === 0) return undefined
-  return visibleAiders(state).find(
-    (aider) => !busy.has(aider.id) && responseOf(state, aider.id) === "none",
-  )
-}
-
-export function refusalCount(state: State): number {
-  return AIDERS.filter((aider) => responseOf(state, aider.id) === "refused").length
+export function witness(state: State): BatchMember | undefined {
+  const summary = claimSummary(state)
+  if (summary.going.length + summary.fetching.length === 0) return undefined
+  return frozenMembers(state).find((member) => responseOf(state, member.person.id) === "none")
 }
 
 export function notifiedCount(state: State): number {
-  return visibleAiders(state).length
+  return state.batchIds.length
 }
 
-export function demoTime(minute: number): string {
-  const total = 6 + minute
-  const hour = 20 + Math.floor(total / 60)
-  const mins = total % 60
-  return `${hour}:${mins.toString().padStart(2, "0")}`
-}
-
-export function responseLabel(kind: ResponseKind, alarm: Alarm): string {
-  if (kind === "refused") return "這次不去"
-  if (kind === "going") return alarm === "soft" ? "去看一看" : "前往中"
-  if (kind === "fetching") return "去取 AED"
-  return "未回應"
+export function refusalCount(state: State): number {
+  return Object.values(state.responses).filter((kind) => kind === "refused").length
 }
 
 export function signalLabel(state: State): string {
@@ -330,48 +542,11 @@ export function signalLabel(state: State): string {
   return "路人主動求救"
 }
 
-export interface BatchGroup {
-  title: string
-  note: string
-  people: Aider[]
-}
-
-export function batchGroups(state: State): BatchGroup[] {
-  if (state.alarm === "soft") {
-    return [
-      {
-        title: "最近 4 人 · 請看一看",
-        note: "試行假設：尚未確認，所以最近的人也不用高度警報。其餘的人這次不通知。",
-        people: visibleAiders(state),
-      },
-    ]
-  }
-  const near = AIDERS.filter((aider) => aider.ring === "near")
-  const groups: BatchGroup[] = [
-    {
-      title: "最近 3 人 · 高度警報",
-      note: "試行假設：持續響鈴、震動、全屏。人數尚未定案。",
-      people: near.filter((aider) => aider.tier === "high"),
-    },
-    {
-      title: "接著 3 人 · 較強通知",
-      note: "看得到位置，但不是全屏警報。",
-      people: near.filter((aider) => aider.tier === "strong"),
-    },
-    {
-      title: "其餘 4 人 · 普通通知",
-      note: "和前面的人同一秒收到。",
-      people: near.filter((aider) => aider.tier === "normal"),
-    },
-  ]
-  if (state.expanded) {
-    groups.push({
-      title: "外圈 6 人 · 擴大後同時收到",
-      note: "試行假設：45 秒沒有人說會去，才擴大。外圈最近一位用較強通知，其餘普通。仍是同時送出。",
-      people: AIDERS.filter((aider) => aider.ring === "wider"),
-    })
-  }
-  return groups
+export function responseLabel(kind: ResponseKind, alarm: Alarm): string {
+  if (kind === "refused") return "這次不去"
+  if (kind === "going") return alarm === "soft" ? "去看一看" : "前往中"
+  if (kind === "fetching") return "去取 AED"
+  return "未回應"
 }
 
 export interface HonorRow {
@@ -379,48 +554,50 @@ export interface HonorRow {
   name: string
   accepted: string
   verified: string
-  honor: string
   badge: boolean
 }
 
 export function scoreRows(state: State): HonorRow[] {
-  return AIDERS.filter((aider) => isAccepted(state, aider.id)).map((aider) => {
-    const fetching = responseOf(state, aider.id) === "fetching"
-    const badge = Boolean(state.verified[aider.id])
-    let verified = "尚未由現場確認"
-    if (badge) verified = fetching ? "是，確認送到 AED" : "是，確認到場參與"
-    else if (state.arrived[aider.id]) verified = "本人按了到達，還沒有人確認"
-    return {
-      id: aider.id,
-      name: aider.name,
-      accepted: fetching ? "是，去取 AED" : "是，表示前往",
-      verified,
-      honor: badge ? "1 · 徽章" : "0",
-      badge,
-    }
-  })
+  return state.batchIds
+    .map((id) => personById(id))
+    .filter((person): person is Person => Boolean(person && isAccepted(state, person.id)))
+    .map((person) => {
+      const fetching = responseOf(state, person.id) === "fetching"
+      const badge = Boolean(state.verified[person.id])
+      let verified = "尚未由現場確認"
+      if (badge) verified = fetching ? "是，確認送到 AED" : "是，確認到場參與"
+      else if (state.arrived[person.id]) verified = "本人按了到達，還沒有人確認"
+      return {
+        id: person.id,
+        name: person.name,
+        accepted: fetching ? "是，去取 AED" : "是，表示前往",
+        verified,
+        badge,
+      }
+    })
 }
 
 export function refusedNames(state: State): string[] {
-  return AIDERS.filter((aider) => responseOf(state, aider.id) === "refused").map((aider) => aider.name)
+  return Object.entries(state.responses)
+    .filter(([, kind]) => kind === "refused")
+    .map(([id]) => personById(id)?.name ?? id)
 }
 
 export function statusLine(state: State): string {
-  if (state.alarm === "soft") return "待確認 · 只請最近的人看一看 · 不是高度警報"
-  if (state.handedOver) return "救護人員已接手 · 這次示範可以看紀錄"
+  if (state.alarm === "none") return `人們正在走動 · 示範時間 ${clockLabel(state.tick)} · 還沒有求救`
+  if (state.alarm === "soft") return `待確認 · 只請最近的人看一看 · ${clockLabel(state.tick)}`
+  if (state.handedOver) return `救護人員已接手 · 這次示範可以看紀錄 · ${clockLabel(state.tick)}`
   const summary = claimSummary(state)
   if (summary.going.length > 0 && summary.fetching.length > 0) {
-    return `${summary.going[0].name}前往現場 · ${summary.fetching[0].name}去取 AED`
+    return `${summary.going[0].person.name}前往現場 · ${summary.fetching[0].person.name}去取 AED`
   }
   if (summary.going.length > 0) {
-    const names = summary.going.map((aider) => aider.name).join("、")
+    const names = summary.going.map((member) => member.person.name).join("、")
     return summary.needAed ? `${names}正在前往 · 仍需要人取 AED` : `${names}正在前往`
   }
-  if (summary.fetching.length > 0) {
-    return `${summary.fetching.map((aider) => aider.name).join("、")}去取 AED · 現場還沒有人前往`
-  }
-  if (state.expanded) return `範圍已擴大 · 共 ${notifiedCount(state)} 人同時在通知範圍內`
-  return `已同時通知 ${notifiedCount(state)} 人 · 不是一個一個問`
+  if (summary.fetching.length > 0) return `${summary.fetching.map((member) => member.person.name).join("、")}去取 AED · 現場還沒有人前往`
+  if (state.expanded) return `範圍已按這一刻擴大 · 共 ${notifiedCount(state)} 人`
+  return `已按求救那一刻通知 ${notifiedCount(state)} 人 · 不是一個一個問`
 }
 
 export interface StepButton {
@@ -444,191 +621,266 @@ function step(label: string, actions: Action[], testId?: string): StepButton {
 function openAider(id: string): Action[] {
   return [
     { type: "select", id },
-    { type: "view", view: "aider" },
+    { type: "role", role: "aider" },
   ]
 }
 
-function nextUnanswered(state: State): Aider | undefined {
-  const current = selectedAider(state).id
-  const pending = visibleAiders(state).filter((aider) => responseOf(state, aider.id) === "none")
-  return pending.find((aider) => aider.id !== current) ?? pending[0]
-}
-
-function tierHint(aider: Aider): string {
-  if (aider.ring === "wider") return "他在擴大後的外圈，和這一輪的人同一秒收到。"
-  if (aider.tier === "high") return "他在最近的幾位裡，所以這次是響鈴、震動的高度警報。"
-  if (aider.tier === "strong") return "他稍遠，收到較強通知，不是全屏警報。"
-  return "他在這一批的後段，收到普通通知，一樣看得到位置。"
-}
-
-function answerStep(state: State, aider: Aider): NextStep {
-  const summary = claimSummary(state)
-  const othersGoing = summary.going.some((item) => item.id !== aider.id)
-  const wantFetch = state.alarm === "full" && othersGoing && summary.needAed
-  if (wantFetch) {
+export function nextStep(state: State): NextStep | null {
+  if (state.screen === "locate") {
     return {
-      title: "他已看到：有人在路上，還要人取 AED",
-      detail: `${tierHint(aider)}可以去取，可以不去，也可以先回現場。`,
-      primary: step("我去取 AED", [{ type: "respond", id: aider.id, kind: "fetching" }]),
-      secondary: step("這次不去", [{ type: "respond", id: aider.id, kind: "refused" }]),
-      extra: step("回到現場的人", [{ type: "view", view: "scene" }]),
+      title: "發出求救",
+      detail: "位置不準可以先改。發出時，按那一刻誰離得最近來通知。",
+      primary: step("發出求救", [{ type: "send" }], "send-signal"),
     }
   }
-  const nobody = summary.going.length === 0 && summary.fetching.length === 0
-  let extra: StepButton | undefined
-  if (state.expanded && aider.id !== "hei") extra = step("看外圈的阿希", openAider("hei"))
-  else if (state.alarm === "full" && !state.expanded && nobody) {
-    extra = step("如果一直沒有人說會去", [{ type: "expand" }], "expand")
-  } else if (othersGoing) extra = step("回到現場的人", [{ type: "view", view: "scene" }])
-  return {
-    title: state.alarm === "soft" ? "這次只是請他看一看" : `${aider.name}可以去，也可以不去`,
-    detail:
-      state.alarm === "soft"
-        ? "不是高度警報，也不是已確認的心臟驟停。不去沒有處分。"
-        : `${tierHint(aider)}不去沒有處分，也沒有次數上限。`,
-    primary: step(
-      state.alarm === "soft" ? "我去看一看" : othersGoing ? "我也前往現場" : "我前往",
-      [{ type: "respond", id: aider.id, kind: "going" }],
-    ),
-    secondary: step("這次不去", [{ type: "respond", id: aider.id, kind: "refused" }]),
-    extra,
+  if (state.screen === "watch") {
+    return {
+      title: "請選這則手錶信號怎麼處理",
+      detail: "它還在待確認，不是已確認的心臟驟停。",
+      primary: step("現場的人看過：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
+      secondary: step("先請附近的人看一看", [{ type: "watch-soft" }], "watch-soft"),
+      extra: step("佩戴者說：我沒事", [{ type: "watch-down" }], "watch-down"),
+    }
   }
-}
-
-function refusedStep(state: State): NextStep {
-  const pending = nextUnanswered(state)
-  return {
-    title: "這次不去，沒有處分",
-    detail: state.expanded
-      ? "沒有次數上限。去看還沒回應的人。外圈是同一秒收到的。"
-      : "沒有次數上限。可以看下一位，或看如果一直沒有人去會怎樣。",
-    primary: pending
-      ? step(`看${pending.name}的手機`, openAider(pending.id))
-      : step("回到現場的人", [{ type: "view", view: "scene" }]),
-    secondary: state.expanded
-      ? pending?.id === "hei"
-        ? undefined
-        : step("看外圈的阿希", openAider("hei"))
-      : step("如果一直沒有人說會去", [{ type: "expand" }], "expand"),
-  }
-}
-
-export function nextStep(state: State): NextStep | null {
   if (state.screen !== "app") return null
-  if (state.handedOver) {
+  if (state.handedOver && state.role === "record") {
     return {
       title: "看下面誰有徽章",
-      detail: "只有現場確認過的人才有。看完可按右上角「重新看一次」。救護車仍由 999 調派。",
+      detail: "只有現場確認過的人才有。看完可按右上角「重新看一次」。",
     }
   }
-  const person = selectedAider(state)
+  if (state.handedOver) {
+    return {
+      title: "去看這次的紀錄",
+      detail: "徽章只給現場確認過的人。救護車仍由 999 調派。",
+      primary: step("打開事後紀錄", [{ type: "role", role: "record" }]),
+    }
+  }
+  if (state.alarm === "none") {
+    if (state.role === "coord") {
+      return {
+        title: state.playing ? "看人怎樣走動" : "先播放，看人怎樣走動",
+        detail: "這是示範用的協調視角。人們在虛構的海傍廣場附近行走。還沒有求救。",
+        primary: state.playing
+          ? step("請路人發出一次求救", [{ type: "begin-call", sender: "bystander" }])
+          : step("播放人物走動", [{ type: "play", on: true }]),
+        secondary: state.playing ? undefined : step("請路人發出一次求救", [{ type: "begin-call", sender: "bystander" }]),
+      }
+    }
+    if (state.role === "aed") {
+      return {
+        title: "核對你負責的 AED",
+        detail: "近，不代表現在拿得到。看開放時間、是否上鎖、資料舊不舊。",
+        primary: step("我剛核對過這台", [{ type: "check-aed", id: suggestedAed().id }]),
+        secondary: step("去看一次求救", [{ type: "begin-call", sender: "bystander" }]),
+      }
+    }
+    if (state.role === "aider") {
+      const nearest = rankedQualified(state)[0]
+      return {
+        title: nearest ? `若現在有人求救，${nearest.person.name}會在最近的一批` : "還沒有求救",
+        detail: "人在移動，所以誰最近會變。還沒有人發出求救。",
+        primary: step("請路人發出一次求救", [{ type: "begin-call", sender: "bystander" }]),
+        secondary: step("看人們怎樣移動", [{ type: "role", role: "coord" }]),
+      }
+    }
+    return {
+      title: "先發出一次求救",
+      detail: "這個角色會在求救之後看到自己的那一頁。",
+      primary: step("我是路人，發出求救", [{ type: "begin-call", sender: "bystander" }]),
+    }
+  }
+
+  const person = selectedPerson(state)
   const mine = responseOf(state, person.id)
   const summary = claimSummary(state)
   const accepted = summary.going.length + summary.fetching.length > 0
   const other = witness(state)
+  const member = memberOf(state, person.id)
+  const drift = driftLines(state)
 
-  if (state.alarm === "soft") {
-    if (state.view === "aider" && mine === "none") {
-      return {
-        title: "這次只是請他看一看",
-        detail: "不是高度警報，也不是已確認的心臟驟停。他可以去看，也可以不去。",
-        primary: step("我去看一看", [{ type: "respond", id: person.id, kind: "going" }]),
-        secondary: step("這次不去", [{ type: "respond", id: person.id, kind: "refused" }]),
-        extra: step("現場確認：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
-      }
-    }
-    if (state.view === "aider") {
-      return {
-        title: "看完他的選擇後，請決定這則信號",
-        detail: "若眼前的人需要幫助，就確認。若佩戴者沒事，就結束。確認之前不會變成高度警報。",
-        primary: step("現場確認：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
-        secondary: step("佩戴者沒事，結束", [{ type: "watch-down" }], "watch-down"),
-      }
-    }
-    const first = visibleAiders(state)[0]
+  if (state.alarm === "soft" && (state.role === "scene" || state.role === "need")) {
     return {
-      title: "手錶信號還在待確認",
-      detail: "附近的人只會收到「請看一看」，不是高度警報。可以先看他們的畫面，或直接確認。",
-      primary: step(`看${first?.name ?? "急救員"}的「請看一看」`, openAider(first?.id ?? "lam"), "open-aider"),
-      secondary: step("現場確認：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
+      title: "這則手錶信號還在待確認",
+      detail: "附近的人只收到「請看一看」，不是高度警報。",
+      primary: step("現場確認：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
+      secondary: step("看急救員的手機", openAider(state.batchIds[0] ?? "lam"), "open-aider"),
       extra: step("佩戴者沒事，結束", [{ type: "watch-down" }], "watch-down"),
     }
   }
+  if (state.alarm === "soft" && state.role === "aider" && member && mine === "none") {
+    return {
+      title: "這次只是請他看一看",
+      detail: "不是高度警報，也不是已確認的心臟驟停。",
+      primary: step("我去看一看", [{ type: "respond", id: person.id, kind: "going" }]),
+      secondary: step("這次不去", [{ type: "respond", id: person.id, kind: "refused" }]),
+      extra: step("現場確認：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
+    }
+  }
+  if (state.alarm === "soft") {
+    return {
+      title: "先確認這是不是真的需要幫助",
+      detail: "確認之前，不會變成高度警報。",
+      primary: step("現場確認：需要幫助", [{ type: "watch-confirm" }], "watch-confirm"),
+      secondary: step("佩戴者沒事，結束", [{ type: "watch-down" }], "watch-down"),
+    }
+  }
 
-  if (state.view === "handover") {
+  if (state.role === "handover") {
     return {
       title: "把做過的事交給救護人員",
-      detail: "救護車由消防處經 999 調派。這張表不指揮車輛，也不保證有人趕到。",
+      detail: "救護車由消防處經 999 調派。這一頁不指揮車輛。",
       primary: step("救護人員已接手", [{ type: "handover" }]),
     }
   }
-  if (state.view === "record") {
+  if (state.role === "record") {
     return {
       title: "還沒交給救護人員",
-      detail: "下面已能看出：只按了會去，沒有徽章。人剛好在附近也不算。",
-      primary: step("去完成交接", [{ type: "view", view: "handover" }]),
+      detail: "下面已能看出：只按了會去，沒有徽章。",
+      primary: step("去完成交接", [{ type: "role", role: "handover" }]),
+    }
+  }
+  if (state.role === "aed") {
+    const aed = suggestedAed()
+    return {
+      title: state.aedChecked[aed.id] ? "現場的人會看到你剛核對過" : "核對這台較可能取到的 AED",
+      detail: "來源會留在畫面上。核對之後，仍不保證一定拿得到。",
+      primary: state.aedChecked[aed.id]
+        ? step("回到現場的人", [{ type: "role", role: "scene" }])
+        : step("我剛核對過這台", [{ type: "check-aed", id: aed.id }], "check-suggested"),
+      secondary: step("看整張協調圖", [{ type: "role", role: "coord" }]),
     }
   }
 
-  if (accepted) {
-    const onSelf = state.view === "aider" && isAccepted(state, person.id)
-    const others =
-      summary.going.some((item) => item.id !== person.id) ||
-      summary.fetching.some((item) => item.id !== person.id)
-    if (onSelf && !others && other) {
+  if (state.role === "coord") {
+    if (drift.length > 0) {
       return {
-        title: `下一步：看${other.name}的手機`,
+        title: "有人走開，也有人走近",
+        detail: drift[0].text,
+        primary: step("按這一刻重新通知", [{ type: "refresh" }], "refresh-batch"),
+        secondary:
+          !accepted && !state.expanded ? step("如果一直沒有人說會去", [{ type: "expand" }], "expand") : undefined,
+      }
+    }
+    if (!accepted && !state.expanded) {
+      return {
+        title: "這一批是求救發出那一刻的位置",
+        detail: "播放或按下一刻，人就會走動。走開或走近之後，可以重算。",
+        primary: step(`打開${frozenMembers(state)[0]?.person.name ?? "急救員"}的手機`, openAider(state.batchIds[0] ?? "lam"), "open-aider"),
+        secondary: step("如果一直沒有人說會去", [{ type: "expand" }], "expand"),
+      }
+    }
+    return {
+      title: "回到現場，看誰真的來了",
+      detail: "這張圖只給示範的協調視角。路人看不到每人的即時位置。",
+      primary: step("回到現場的人", [{ type: "role", role: "scene" }]),
+    }
+  }
+
+  if (state.role === "aider") {
+    if (!member) {
+      const nearest = rankedQualified(state)[0]
+      return {
+        title: `${person.name}這一刻不在通知名單裡`,
+        detail: person.qualified
+          ? "人在移動。若他走近，協調圖可以按新位置重新通知。"
+          : "資格已過期的人不會收到高度警報，即使走得很近。",
+        primary: nearest ? step(`改看${nearest.person.name}的手機`, openAider(nearest.person.id)) : step("看協調圖", [{ type: "role", role: "coord" }]),
+        secondary: step("看人們怎樣移動", [{ type: "role", role: "coord" }]),
+      }
+    }
+    const othersGoing = summary.going.some((item) => item.person.id !== person.id)
+    const wantFetch = othersGoing && summary.needAed && mine !== "fetching"
+    if (mine === "none" && wantFetch) {
+      return {
+        title: "他已看到：有人在路上，還要人取 AED",
+        detail: "可以去取，可以不去，也可以先回現場。不去沒有次數上限。",
+        primary: step("我去取 AED", [{ type: "respond", id: person.id, kind: "fetching" }]),
+        secondary: step("這次不去", [{ type: "respond", id: person.id, kind: "refused" }]),
+        extra: step("回到現場的人", [{ type: "role", role: "scene" }]),
+      }
+    }
+    if (mine === "none") {
+      return {
+        title: `${person.name}可以去，也可以不去`,
+        detail: member.soft
+          ? "這次不是高度警報。"
+          : member.tier === "high"
+            ? "他在這一刻最近的幾位裡，所以是高度警報。不去沒有處分，也沒有次數上限。"
+            : member.tier === "strong"
+              ? "他稍遠，收到較強通知，不是全屏警報。不去沒有次數上限。"
+              : member.ring === "wider"
+                ? "他在擴大後的外圈，和這一輪的人同一秒收到。"
+                : "他在這一批的後段，收到普通通知，一樣看得到求救位置。",
+        primary: step(othersGoing ? "我也前往現場" : "我前往", [{ type: "respond", id: person.id, kind: "going" }]),
+        secondary: step("這次不去", [{ type: "respond", id: person.id, kind: "refused" }]),
+        extra:
+          !accepted && !state.expanded
+            ? step("如果一直沒有人說會去", [{ type: "expand" }], "expand")
+            : step("看人們怎樣移動", [{ type: "role", role: "coord" }]),
+      }
+    }
+    if ((mine === "going" || mine === "fetching") && other) {
+      return {
+        title: `下一步：看${other.person.name}的手機`,
         detail: `${person.name}說會去之後，其他被通知的人會立刻看到，也看得到還要不要人取 AED。`,
-        primary: step(`看${other.name}的手機`, openAider(other.id)),
+        primary: step(`看${other.person.name}的手機`, openAider(other.person.id)),
       }
     }
-    if (state.view === "aider" && !isAccepted(state, person.id) && mine === "none") return answerStep(state, person)
-    if (state.view === "aider" && !isAccepted(state, person.id) && mine === "refused") {
+    if (mine === "refused") {
+      const pending = frozenMembers(state).find((item) => item.person.id !== person.id && responseOf(state, item.person.id) === "none")
       return {
-        title: "他已經知道有人在路上",
-        detail: "這次不去沒有處分。回到現場，由另一個人確認誰真的來了。",
-        primary: step("回到現場確認", [{ type: "view", view: "scene" }]),
-      }
-    }
-    const unverified = [...summary.going, ...summary.fetching].filter((item) => !state.verified[item.id])
-    if (unverified.length === 0) {
-      return {
-        title: "可以交給救護人員了",
-        detail: "現場確認過的人才有徽章。這張表不指揮救護車。",
-        primary: step("打開交接表", [{ type: "view", view: "handover" }]),
-      }
-    }
-    if (state.view === "scene") {
-      const who = unverified[0]
-      return {
-        title: `請確認${who.name}是不是真的來幫忙`,
-        detail: "只按了會去，沒有徽章。要在場的另一個人確認。",
-        primary: step(`確認${who.name}確實參與`, [{ type: "verify", id: who.id }]),
-        secondary: other ? step(`看${other.name}的手機`, openAider(other.id)) : undefined,
+        title: "這次不去，沒有處分",
+        detail: "沒有次數上限。可以看下一位，或看如果一直沒有人去會怎樣。",
+        primary: pending
+          ? step(`看${pending.person.name}的手機`, openAider(pending.person.id))
+          : step("回到現場的人", [{ type: "role", role: "scene" }]),
+        secondary: !state.expanded && !accepted ? step("如果一直沒有人說會去", [{ type: "expand" }], "expand") : undefined,
       }
     }
     return {
-      title: "回到現場，確認誰真的來了",
-      detail: "只按了會去沒有徽章。確認之後才可以交給救護人員。",
-      primary: step("回到現場的人", [{ type: "view", view: "scene" }]),
+      title: "回到現場，請另一個人確認",
+      detail: "按了到達也不會有徽章。",
+      primary: step("回到現場的人", [{ type: "role", role: "scene" }]),
     }
   }
 
-  if (state.view === "aider" && mine === "none") return answerStep(state, person)
-  if (state.view === "aider" && mine === "refused") return refusedStep(state)
-  if (state.expanded) {
+  const unverified = [...summary.going, ...summary.fetching].filter((item) => !state.verified[item.person.id])
+  if (accepted && unverified.length === 0 && state.role !== "need") {
     return {
-      title: "沒有人說會去，範圍已經擴大",
-      detail: "外圈 6 人同一秒收到。還沒回應的人會再響一次，這不是處分。",
-      primary: step("看外圈的阿希", openAider("hei")),
+      title: "可以交給救護人員了",
+      detail: "現場確認過的人才有徽章。這一頁不指揮救護車。",
+      primary: step("打開交接", [{ type: "role", role: "handover" }]),
     }
   }
-  const nearest =
-    visibleAiders(state).find((aider) => responseOf(state, aider.id) === "none") ?? visibleAiders(state)[0]
+  if (accepted && state.role === "scene" && unverified[0]) {
+    const who = unverified[0]
+    return {
+      title: `請確認${who.person.name}是不是真的來幫忙`,
+      detail: "只按了會去，沒有徽章。要在場的另一個人確認。你看不到他的即時位置，只看到大致方向。",
+      primary: step(`確認${who.person.name}確實參與`, [{ type: "verify", id: who.person.id }]),
+      secondary: other ? step(`看${other.person.name}的手機`, openAider(other.person.id)) : undefined,
+    }
+  }
+  if (accepted && state.role === "need") {
+    return {
+      title: "已有人說會來",
+      detail: "你看得到大致方向和還要多久，看不到所有急救員的即時位置。若你還能打電話，請打 999。",
+      primary: step("請身旁的人看現場引導", [{ type: "role", role: "scene" }]),
+    }
+  }
+  if (!accepted && state.role === "need") {
+    return {
+      title: "還沒有人說會來",
+      detail: "不保證有人趕到。請打 999，或把電話交給身旁的人。",
+      primary: step("請身旁的人看現場引導", [{ type: "role", role: "scene" }]),
+    }
+  }
+  const first = frozenMembers(state)[0]
   return {
     title: "去看最近一位急救員的手機",
-    detail: "最近約 10 人在同一秒收到。近的較響，遠的較輕。可以去，也可以不去。",
-    primary: step(`打開${nearest?.name ?? "阿霖"}的手機`, openAider(nearest?.id ?? "lam"), "open-aider"),
-    secondary: step("如果 45 秒沒有人說會去", [{ type: "expand" }], "expand"),
+    detail: "這一批是求救發出那一刻、按距離同時通知的。近的較響，遠的較輕。人還在走動。",
+    primary: step(`打開${first?.person.name ?? "急救員"}的手機`, openAider(first?.person.id ?? "lam"), "open-aider"),
+    secondary: !state.expanded ? step("如果一直沒有人說會去", [{ type: "expand" }], "expand") : step("看人們怎樣移動", [{ type: "role", role: "coord" }]),
   }
 }

@@ -1,24 +1,25 @@
 import { useEffect, useReducer, useRef, type Dispatch } from "react"
 import { ASSUMPTIONS } from "./data.ts"
 import { Intro, Locate, StoodDown, WatchScreen } from "./flow.tsx"
-import { AiderView, Handover, NetworkStory, RecordView, Scene } from "./live.tsx"
-import { MapView } from "./MapView.tsx"
+import { clockLabel } from "./motion.ts"
 import {
   type Action,
   type NextStep,
+  type Role,
   type StepButton,
-  type View,
   initialState,
   nextStep,
   reduce,
-  spotOf,
   statusLine,
 } from "./model.ts"
+import { AedDesk, AiderPhone, CoordView, HandoverView, NeedView, RecordView, SceneView } from "./roles.tsx"
 
-const TABS: { id: View; label: string }[] = [
+const ROLES: { id: Role; label: string }[] = [
+  { id: "need", label: "需要幫助的人" },
   { id: "scene", label: "現場的人" },
   { id: "aider", label: "急救員手機" },
-  { id: "network", label: "整張圖" },
+  { id: "coord", label: "整張圖" },
+  { id: "aed", label: "AED 場地" },
   { id: "handover", label: "交給救護" },
   { id: "record", label: "做完之後" },
 ]
@@ -94,13 +95,7 @@ function Assumptions({ dispatch }: { dispatch: Dispatch<Action> }) {
 
   return (
     <div className="sheet-back" onClick={() => dispatch({ type: "sheet", open: false })}>
-      <div
-        className="sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="assumptions-title"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="assumptions-title" onClick={(event) => event.stopPropagation()}>
         <p className="kicker">尚未決定</p>
         <h2 id="assumptions-title">六項試行假設</h2>
         <p>這些是為了讓示範走得通而暫用的做法，不是已經定案的決定。</p>
@@ -115,12 +110,7 @@ function Assumptions({ dispatch }: { dispatch: Dispatch<Action> }) {
             </li>
           ))}
         </ol>
-        <button
-          ref={closeRef}
-          type="button"
-          className="primary"
-          onClick={() => dispatch({ type: "sheet", open: false })}
-        >
+        <button ref={closeRef} type="button" className="primary" onClick={() => dispatch({ type: "sheet", open: false })}>
           關閉
         </button>
       </div>
@@ -128,55 +118,33 @@ function Assumptions({ dispatch }: { dispatch: Dispatch<Action> }) {
   )
 }
 
-function Legend() {
-  return (
-    <div className="legend">
-      <span><i className="swatch incident" />求救</span>
-      <span><i className="swatch high" />高度警報</span>
-      <span><i className="swatch strong" />較強通知</span>
-      <span><i className="swatch normal" />普通通知</span>
-      <span><i className="swatch aed" />AED</span>
-      <span><i className="swatch quiet" />不通知</span>
-    </div>
-  )
-}
-
 export default function App() {
   const [state, dispatch] = useReducer(reduce, initialState)
-  const spot = spotOf(state)
   const step = nextStep(state)
   const mastRef = useRef<HTMLElement>(null)
-  const cue = [
-    state.screen,
-    state.view,
-    state.selectedId,
-    state.alarm,
-    state.expanded,
-    state.handedOver,
-    Object.entries(state.responses)
-      .map(([id, kind]) => `${id}:${kind}`)
-      .join(","),
-    Object.entries(state.verified)
-      .filter(([, on]) => on)
-      .map(([id]) => id)
-      .join(","),
-  ].join("|")
+  const cue = [state.screen, state.role, state.selectedId, state.alarm, state.expanded, state.handedOver, state.batchTick].join("|")
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }, [cue])
 
   useEffect(() => {
+    if (!state.playing) return
+    const timer = window.setInterval(() => dispatch({ type: "tick" }), 1200)
+    return () => window.clearInterval(timer)
+  }, [state.playing])
+
+  useEffect(() => {
     const mast = mastRef.current
     if (!mast) return
-    const apply = () => {
-      document.documentElement.style.setProperty("--mast", `${mast.offsetHeight}px`)
-    }
+    const apply = () => document.documentElement.style.setProperty("--mast", `${mast.offsetHeight}px`)
     apply()
     const observer = new ResizeObserver(apply)
     observer.observe(mast)
     return () => observer.disconnect()
   }, [state.screen])
+
+  const wide = state.role === "coord" || state.role === "aed"
 
   return (
     <div className="app">
@@ -191,21 +159,11 @@ export default function App() {
           </div>
           <div className="mast-actions">
             {state.screen !== "intro" && (
-              <button
-                type="button"
-                className="ghost"
-                data-testid="header-restart"
-                onClick={() => dispatch({ type: "restart" })}
-              >
+              <button type="button" className="ghost" data-testid="header-restart" onClick={() => dispatch({ type: "restart" })}>
                 重新看一次
               </button>
             )}
-            <button
-              type="button"
-              className="ghost"
-              data-testid="open-assumptions"
-              onClick={() => dispatch({ type: "sheet", open: true })}
-            >
+            <button type="button" className="ghost" data-testid="open-assumptions" onClick={() => dispatch({ type: "sheet", open: true })}>
               還沒決定的事
             </button>
           </div>
@@ -218,43 +176,50 @@ export default function App() {
       {state.screen === "down" && <StoodDown dispatch={dispatch} />}
 
       {state.screen === "app" && (
-        <main className="wrap live-top" data-testid="live">
+        <main className={`wrap live-top ${wide ? "wide" : ""}`} data-testid="live">
+          <div className="dock">
           {step ? <NextBar step={step} dispatch={dispatch} /> : null}
+          <div className="timebar" data-testid="timebar">
+            <p>
+              示範時間 {clockLabel(state.tick)} · 人物在走動 · 全部虛構
+            </p>
+            <div className="time-actions">
+              <button type="button" data-testid="play-toggle" aria-pressed={state.playing} onClick={() => dispatch({ type: "play", on: !state.playing })}>
+                {state.playing ? "暫停" : "播放"}
+              </button>
+              <button type="button" data-testid="step-time" onClick={() => dispatch({ type: "step" })}>
+                下一刻
+              </button>
+            </div>
+          </div>
+          </div>
           <p className="status" data-testid="status-line">
-            {statusLine(state)} · {spot.name}
+            {statusLine(state)}
           </p>
-          <p className="switch-label">換看誰的畫面</p>
-          <div className="tabs" role="tablist" aria-label="換看誰的畫面">
-            {TABS.map((tab) => (
+          <p className="switch-label">你正在看的角色</p>
+          <div className="tabs" role="tablist" aria-label="你正在看的角色">
+            {ROLES.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
-                aria-selected={state.view === tab.id}
-                data-testid={`tab-${tab.id}`}
-                onClick={() => dispatch({ type: "view", view: tab.id })}
+                aria-selected={state.role === tab.id}
+                data-testid={`switch-${tab.id}`}
+                onClick={() => dispatch({ type: "role", role: tab.id })}
               >
                 {tab.label}
               </button>
             ))}
           </div>
-          <div className="board">
-            <section className="role" aria-label="角色畫面">
-              {state.view === "scene" && <Scene state={state} dispatch={dispatch} />}
-              {state.view === "aider" && <AiderView state={state} dispatch={dispatch} />}
-              {state.view === "network" && <NetworkStory state={state} dispatch={dispatch} />}
-              {state.view === "handover" && <Handover state={state} dispatch={dispatch} />}
-              {state.view === "record" && <RecordView state={state} dispatch={dispatch} />}
-            </section>
-            <aside className="atlas">
-              <p className="atlas-kicker">這張圖給你看，不是路人的手機</p>
-              <MapView state={state} dispatch={dispatch} mode="atlas" />
-              <Legend />
-              <p className="fine">
-                距離沒有按真實米數繪製，只表示誰較近、誰在外圈。急救員的位置只用來配對，不會公開在路人的畫面上。
-              </p>
-            </aside>
-          </div>
+          <section className="role" aria-label="角色畫面">
+            {state.role === "need" && <NeedView state={state} dispatch={dispatch} />}
+            {state.role === "scene" && <SceneView state={state} dispatch={dispatch} />}
+            {state.role === "aider" && <AiderPhone state={state} dispatch={dispatch} />}
+            {state.role === "coord" && <CoordView state={state} dispatch={dispatch} />}
+            {state.role === "aed" && <AedDesk state={state} dispatch={dispatch} />}
+            {state.role === "handover" && <HandoverView state={state} dispatch={dispatch} />}
+            {state.role === "record" && <RecordView state={state} dispatch={dispatch} />}
+          </section>
         </main>
       )}
 

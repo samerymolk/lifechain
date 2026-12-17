@@ -54,7 +54,8 @@ h3 { font-size: 1rem; }
 
 .wrap { width: min(1120px, calc(100% - 28px)); margin: 0 auto; }
 .narrow { width: min(640px, calc(100% - 28px)); margin: 0 auto; padding: 22px 0 40px; }
-.live-top { padding-top: 14px; padding-bottom: 56px; }
+.live-top { width: min(720px, calc(100% - 28px)); padding-top: 14px; padding-bottom: 56px; }
+.live-top.wide { width: min(1040px, calc(100% - 28px)); }
 .mast .wrap { padding-bottom: 0; }
 
 .mast {
@@ -148,10 +149,15 @@ h3 { font-size: 1rem; }
 .node.aed { border-top-color: var(--pine); }
 .node.crew { border-top-color: var(--ink); }
 
-.nextbar {
+.dock {
   position: sticky;
   top: var(--mast, 72px);
   z-index: 8;
+  background: #f6f1e6;
+  padding-bottom: 4px;
+}
+.nextbar {
+  position: static;
   background: #fffdf8;
   border: 2px solid var(--cinnabar);
   border-radius: 16px;
@@ -221,7 +227,36 @@ h3 { font-size: 1rem; }
   background: transparent;
   font-size: 11px;
   line-height: 1.2;
+  transition: left 0.9s linear, top 0.9s linear;
 }
+.timebar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.timebar p { margin: 0; font-weight: 700; font-size: 0.92rem; }
+@media (max-width: 720px) {
+  .timebar { padding: 6px 8px; }
+  .nextbar { padding: 8px 10px; }
+}
+.time-actions { display: flex; gap: 8px; }
+.time-actions button {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: white;
+  padding: 6px 12px;
+  font-weight: 800;
+}
+.drift { background: #fff1d2; border-radius: 12px; padding: 8px 10px; margin: 8px 0; }
+.drift p { margin: 0 0 6px; }
+.live-rank { margin: 8px 0 0; padding-left: 1.2rem; }
 .pin.align-mid { transform: translate(-50%, -50%); }
 .pin.align-start { transform: translate(0, -50%); align-items: flex-start; }
 .pin.align-end { transform: translate(-100%, -50%); align-items: flex-end; }
@@ -468,5 +503,6 @@ h3 { font-size: 1rem; }
   50% { box-shadow: 0 0 0 6px rgba(143, 47, 31, 0.28); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .pin { transition: none; }
   .tone-siren { animation: none; }
 }
