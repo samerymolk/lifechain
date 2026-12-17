@@ -244,6 +244,31 @@ h3 { font-size: 1rem; }
 .timebar p { margin: 0; font-weight: 700; font-size: 0.92rem; }
 .leaflet-map { height: 440px; width: 100%; border-radius: 18px; margin: 8px 0; z-index: 0; }
 .leaflet-div-icon.map-dot { background: transparent; border: 0; width: auto !important; height: auto !important; }
+.chip { display: inline-block; color: white; font-size: 12px; font-weight: 800; line-height: 1.3; border-radius: 999px; padding: 2px 6px; border: 2px solid white; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); white-space: nowrap; }
+.arrow-head { display: inline-block; font-size: 16px; font-weight: 900; text-shadow: 0 0 2px white; }
+.chip.orange { background: #e07a1f; }
+.chip.blue { background: #1a66c2; }
+.chip.green { background: #1d8a45; }
+.chip.yellow { background: #e0b000; color: #1c1915; }
+.chip.gray { background: #8a8175; }
+.chip.red { background: #6b1020; }
+.chip.cyan { background: #0c6e72; }
+.chip.live { background: #7a3ff0; animation: aed-blink 1s steps(2) infinite; }
+.chip.taken { background: #5c6570; }
+.chip.stopped { background: #8a8175; }
+.chip.idle { background: #0f6a45; }
+.chip.tail-only { font-size: 10px; opacity: 0.8; padding: 1px 4px; }
+@keyframes aed-blink { 50% { opacity: 0.35; } }
+.swatch.orange { background: #e07a1f; }
+.swatch.blue { background: #1a66c2; }
+.swatch.green { background: #1d8a45; }
+.swatch.yellow { background: #e0b000; }
+.swatch.gray { background: #8a8175; }
+.swatch.red { background: #6b1020; }
+.swatch.cyan { background: #0c6e72; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 0; margin: 8px 0 16px; list-style: none; }
+.tail { font-weight: 700; color: var(--muted); font-size: 0.9rem; }
+.more-roles { margin: 8px 0 12px; }
 .map-dot { display: flex; gap: 4px; align-items: center; }
 .map-dot em { font-style: normal; font-size: 12px; font-weight: 800; background: white; border-radius: 999px; padding: 0 5px; }
 .map-dot .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; background: #1c1915; border: 2px solid white; }

@@ -8,6 +8,25 @@ import {
 } from "./data.ts"
 import type { Locate } from "./geo.ts"
 import {
+  type Lock,
+  type LockReaction,
+  type TaskLock,
+  type TaskName,
+  COLLAPSE_TICK,
+  BEATS,
+  MARK,
+  NOTIFIED,
+  actors,
+  delivery,
+  drillClock,
+  drillEvents,
+  elapsedSec,
+  phaseLine,
+  soleSceneRunner,
+  tickForBeat,
+} from "./drill.ts"
+import { clockFromCollapse } from "./geo.ts"
+import {
   type Slot,
   clockLabel,
   headingOf,
@@ -58,6 +77,14 @@ export interface State {
   playing: boolean
   batchIds: string[]
   batchTick: number
+  scripted: boolean
+  collapseTick: number | null
+  minElapsed: number
+  locks: Record<string, Lock>
+  tasks: Record<string, TaskLock>
+  seen: string[]
+  block: string
+  usedAedId: string | null
 }
 
 export type ToggleKey = "called999" | "cpr" | "aedHere"
@@ -87,6 +114,10 @@ export type Action =
   | { type: "step" }
   | { type: "play"; on: boolean }
   | { type: "restart" }
+  | { type: "start-drill"; role: Role; sender: Sender }
+  | { type: "to-beat" }
+  | { type: "lock"; id: string; reaction: LockReaction }
+  | { type: "reassign"; id: string; task: TaskName }
 
 export const initialState: State = {
   screen: "intro",
@@ -112,6 +143,14 @@ export const initialState: State = {
   playing: false,
   batchIds: [],
   batchTick: 0,
+  scripted: false,
+  collapseTick: null,
+  minElapsed: 0,
+  locks: {},
+  tasks: {},
+  seen: [],
+  block: "",
+  usedAedId: null,
 }
 
 function log(state: State, text: string, extra: Partial<State>): State {
@@ -141,6 +180,55 @@ function follow(state: State): State {
   return { ...state, batchIds: ids, selectedId }
 }
 
+function responseMap(state: State): Record<string, ResponseKind> {
+  const responses: Record<string, ResponseKind> = {}
+  for (const item of actors(state)) {
+    if (item.id === "ban" || item.id === "sui" || item.id === "loi") continue
+    if (item.label === "這次不去" || item.label === "叫停") responses[item.id] = "refused"
+    else if (item.label.startsWith("去取") || item.label === "已取到AED" || item.task.startsWith("去取")) responses[item.id] = "fetching"
+    else if (item.label === "前往現場" || item.label === "在正門" || item.label === "正在CPR" || item.label === "正在AED+CPR") responses[item.id] = "going"
+  }
+  return responses
+}
+
+function realize(state: State): State {
+  if (!state.scripted) return state
+  const elapsed = elapsedSec(state)
+  const won = elapsed == null ? null : delivery(state, elapsed)
+  const seen = new Set(state.seen)
+  const log = [...state.log]
+  if (elapsed != null) {
+    for (const event of drillEvents()) {
+      if (event.at <= elapsed && !seen.has(event.id)) {
+        seen.add(event.id)
+        log.push({ t: clockFromCollapse(event.at), text: event.text })
+      }
+    }
+  }
+  const verified = { ...state.verified }
+  if (elapsed != null && elapsed >= MARK.lamFloor) verified.lam = true
+  if (elapsed != null && elapsed >= MARK.chiFloor) verified.chi = true
+  if (won?.carrier) verified[won.carrier] = true
+  return {
+    ...state,
+    alarm: elapsed != null && elapsed >= MARK.call ? "full" : state.alarm === "soft" ? "soft" : "none",
+    called999: state.called999 || (elapsed != null && elapsed >= MARK.call),
+    cpr: state.cpr || (elapsed != null && elapsed >= MARK.cpr),
+    aedHere: state.aedHere || Boolean(won),
+    usedAedId: won?.id ?? state.usedAedId,
+    responses: { ...state.responses, ...responseMap(state) },
+    batchIds: elapsed != null && elapsed >= MARK.call ? NOTIFIED : state.batchIds,
+    batchTick: elapsed != null && elapsed >= MARK.call ? (state.collapseTick ?? 0) : state.batchTick,
+    verified,
+    seen: [...seen],
+    log,
+  }
+}
+
+export function displayClock(state: State): string {
+  return state.scripted ? drillClock(state) : clockLabel(state.tick)
+}
+
 export function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "start":
@@ -164,11 +252,45 @@ export function reduce(state: State, action: Action): State {
       return { ...state, screen: "locate", sender: action.sender, playing: false }
     case "sheet":
       return { ...state, sheet: action.open }
+    case "start-drill":
+      return realize({
+        ...initialState,
+        screen: "app",
+        role: action.role,
+        sender: action.sender,
+        scripted: true,
+        playing: true,
+        collapseTick: COLLAPSE_TICK,
+        selectedId: "lam",
+        sheet: state.sheet,
+      })
+    case "to-beat": {
+      if (!state.scripted || state.collapseTick == null) return state
+      const elapsed = elapsedSec(state)
+      const next = BEATS.find((beat) => (elapsed == null ? beat >= 0 : beat > elapsed))
+      if (next == null) return state
+      const tick = elapsed == null ? state.collapseTick : tickForBeat(state.collapseTick, next)
+      return realize({ ...state, tick: Math.max(state.tick, tick), playing: false })
+    }
+    case "lock": {
+      if (!personById(action.id)) return state
+      const at = elapsedSec(state) ?? 0
+      return realize({ ...state, locks: { ...state.locks, [action.id]: { reaction: action.reaction, at } }, block: "" })
+    }
+    case "reassign": {
+      if (action.id === "ban") return { ...state, block: "這個人正在現場施救，不改派去取 AED。" }
+      const sole = soleSceneRunner(state)
+      if (sole === action.id && action.task !== "scene") {
+        return { ...state, block: "他是現在唯一趕去現場的人。不把他調去取 AED，也不叫停。" }
+      }
+      const at = elapsedSec(state) ?? 0
+      return realize({ ...state, tasks: { ...state.tasks, [action.id]: { task: action.task, at } }, block: "" })
+    }
     case "tick":
       if (!state.playing) return state
-      return follow({ ...state, tick: state.tick + 1 })
+      return state.scripted ? realize({ ...state, tick: state.tick + 1 }) : follow({ ...state, tick: state.tick + 1 })
     case "step":
-      return follow({ ...state, tick: state.tick + 1 })
+      return state.scripted ? realize({ ...state, tick: state.tick + 1 }) : follow({ ...state, tick: state.tick + 1 })
     case "play":
       return { ...state, playing: action.on }
     case "role":
@@ -186,6 +308,18 @@ export function reduce(state: State, action: Action): State {
       return follow(log(moved, `患者位置改為${spotById(action.id).name}。上樓時間按這個對照重算。`, { spotId: action.id }))
     }
     case "send": {
+      if (state.scripted) {
+        const collapseTick = state.collapseTick == null || state.tick < state.collapseTick ? state.tick : state.collapseTick
+        return realize({
+          ...state,
+          screen: "app",
+          role: state.sender === "self" ? "need" : "scene",
+          collapseTick,
+          minElapsed: Math.max(state.minElapsed, MARK.call),
+          called999: true,
+          playing: true,
+        })
+      }
       const draft: State = { ...state, alarm: "full", expanded: false }
       const ids = takeIds(draft, 10)
       const sender = state.sender === "watch" ? "bystander" : state.sender
@@ -339,6 +473,12 @@ export function reduce(state: State, action: Action): State {
     }
     case "toggle": {
       const key = action.key
+      if (state.scripted && key === "cpr") {
+        return realize({ ...state, cpr: true, minElapsed: Math.max(state.minElapsed, MARK.cpr) })
+      }
+      if (state.scripted && key === "called999") {
+        return realize({ ...state, called999: true, minElapsed: Math.max(state.minElapsed, MARK.call) })
+      }
       if (state[key]) return { ...state, [key]: false }
       const texts: Record<ToggleKey, string> = {
         called999: "現場記下：已打 999。這一頁不會真正撥號。",
@@ -592,6 +732,7 @@ export function refusedNames(state: State): string[] {
 }
 
 export function statusLine(state: State): string {
+  if (state.scripted) return `${phaseLine(state)} · ${drillClock(state)}`
   if (state.alarm === "none") return `人們正在走動 · 示範時間 ${clockLabel(state.tick)} · 還沒有求救`
   if (state.alarm === "soft") return `待確認 · 只請最近的人看一看 · ${clockLabel(state.tick)}`
   if (state.handedOver) return `救護人員已接手 · 這次示範可以看紀錄 · ${clockLabel(state.tick)}`
@@ -633,6 +774,59 @@ function openAider(id: string): Action[] {
   ]
 }
 
+function scriptedNext(state: State): NextStep {
+  const elapsed = elapsedSec(state)
+  if (state.role === "aider") {
+    const person = selectedPerson(state)
+    return {
+      title: `${person.name}的任務`,
+      detail: "可以前往，也可以這次不去。沒有次數上限。地圖上會改顏色、文字和箭頭。",
+      primary: step("我前往", [{ type: "lock", id: person.id, reaction: "going" }]),
+      secondary: step("這次不去", [{ type: "lock", id: person.id, reaction: "refused" }]),
+      extra: step("看醫療系統總覽", [{ type: "role", role: "coord" }]),
+    }
+  }
+  if (state.role === "coord") {
+    if (elapsed == null) {
+      return {
+        title: "先看人們走動，然後有人倒下",
+        detail: "播放或按下一變化。分派會在求救時自動完成，不用等這頁開會。",
+        primary: state.playing ? step("下一變化", [{ type: "to-beat" }]) : step("播放沙盤", [{ type: "play", on: true }]),
+        secondary: step("下一變化", [{ type: "to-beat" }]),
+      }
+    }
+    return {
+      title: "看地圖上的反應",
+      detail: "顏色、文字和箭頭會一起變。可以改派或叫停，但分派已經自動做好。",
+      primary: step("下一變化", [{ type: "to-beat" }]),
+      secondary: step("看現場求救者", [{ type: "role", role: "scene" }]),
+    }
+  }
+  if (elapsed == null || elapsed < MARK.call) {
+    return {
+      title: "發出求救",
+      detail: "路人主動求救會直接通知附近的人，並同時打 999。這一頁不會撥號。",
+      primary: step("發出求救", [{ type: "send" }], "send-signal"),
+      secondary: step("下一變化", [{ type: "to-beat" }]),
+    }
+  }
+  if (!state.cpr && elapsed < MARK.cpr) {
+    return {
+      title: "先打 999，再開始按壓",
+      detail: "AED 送到之前，現場會顯示正在CPR。",
+      primary: step("已開始按壓", [{ type: "toggle", key: "cpr" }], "cpr"),
+    }
+  }
+  return {
+    title: elapsed != null && elapsed >= MARK.crewFloor ? "看事後紀錄" : "看這一刻的現場",
+    detail: "這裡不顯示每位急救員的位置和電話末三碼。",
+    primary: step(elapsed != null && elapsed >= MARK.crewFloor ? "打開事後紀錄" : "看醫療系統總覽", [
+      { type: "role", role: elapsed != null && elapsed >= MARK.crewFloor ? "record" : "coord" },
+    ]),
+    secondary: step("下一變化", [{ type: "to-beat" }]),
+  }
+}
+
 export function nextStep(state: State): NextStep | null {
   if (state.screen === "locate") {
     return {
@@ -651,6 +845,7 @@ export function nextStep(state: State): NextStep | null {
     }
   }
   if (state.screen !== "app") return null
+  if (state.scripted) return scriptedNext(state)
   if (state.handedOver && state.role === "record") {
     return {
       title: "看下面誰有徽章",

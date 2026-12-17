@@ -8,31 +8,31 @@ export function Intro({ dispatch }: { dispatch: Dispatch<Action> }) {
   return (
     <div className="narrow" data-testid="intro">
       <p className="kicker">一次示範情景，並非真實事件</p>
-      <h1>觀塘工廈，有人突然倒下。</h1>
+      <h1>觀塘工廈，一場可播放的沙盤。</h1>
       <p className="lede">
-        生命鏈Samery 用公開地圖，按這一刻誰最近，同時通知附近的模擬急救員，並指出公開登記的 AED。它不能代替 999，也不保證有人趕到。
+        生命鏈Samery 用公開地圖演練一次心臟驟停。人物的反應都是模擬的，而且會畫在地圖上。它不能代替 999，也不指揮救護車。
       </p>
-      <p>請先選你是誰。每個角色只看到自己要看、要做的事。右上角可以隨時「重新看一次」。</p>
+      <p>請先選一個視角。三個視角看同一條時間線。右上角可以隨時「重新看一次」。</p>
       <div className="stack">
-        <button type="button" className="primary" data-testid="start-bystander" onClick={() => dispatch({ type: "start", sender: "bystander" })}>
-          我是路人，有人倒下了
+        <button type="button" className="primary" data-testid="start-bystander" onClick={() => dispatch({ type: "start-drill", role: "scene", sender: "bystander" })}>
+          現場求救者：我是路人
         </button>
-        <button type="button" className="secondary" data-testid="start-self" onClick={() => dispatch({ type: "start", sender: "self" })}>
-          我自己需要幫助
+        <button type="button" className="secondary" data-testid="start-self" onClick={() => dispatch({ type: "start-drill", role: "scene", sender: "self" })}>
+          現場求救者：我自己需要幫助
+        </button>
+        <button type="button" className="secondary" data-testid="enter-aider" onClick={() => dispatch({ type: "start-drill", role: "aider", sender: "bystander" })}>
+          附近急救員
+        </button>
+        <button type="button" className="secondary" data-testid="enter-coord" onClick={() => dispatch({ type: "start-drill", role: "coord", sender: "bystander" })}>
+          醫療系統總覽
         </button>
         <button type="button" className="quiet" data-testid="start-watch" onClick={() => dispatch({ type: "start", sender: "watch" })}>
           <span className="mini-stamp">待確認</span>
           另一條路：手錶自動信號
         </button>
       </div>
-      <h2>也可以先看其他角色</h2>
+      <h2>其他畫面</h2>
       <div className="stack">
-        <button type="button" className="secondary" data-testid="enter-coord" onClick={() => dispatch({ type: "open-role", role: "coord" })}>
-          整張圖：人們正在走動
-        </button>
-        <button type="button" className="secondary" data-testid="enter-aider" onClick={() => dispatch({ type: "open-role", role: "aider" })}>
-          急救員的手機
-        </button>
         <button type="button" className="secondary" data-testid="enter-aed" onClick={() => dispatch({ type: "open-role", role: "aed" })}>
           AED 場地
         </button>

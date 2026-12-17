@@ -24,6 +24,7 @@ import { Assume, Disclaimer, PlaceLinks, PlaceList, Who } from "./bits.tsx"
 import { RescueTime } from "./RescueTime.tsx"
 import { formatSpan } from "./geo.ts"
 import { MapView } from "./MapView.tsx"
+import { DrillRecord } from "./sandbox.tsx"
 
 function Coming({ state }: { state: State }) {
   const rows = approaches(state)
@@ -629,6 +630,7 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
   return (
     <div data-testid="role-record">
       <Who>你正在看：做完之後</Who>
+      {state.scripted ? <DrillRecord state={state} /> : null}
       <h2>{state.handedOver ? "這次的紀錄" : "目前為止的紀錄"}</h2>
       {!state.handedOver && state.alarm !== "none" && <p className="note">救護人員尚未接手。下面已能看出：只按了會去，沒有徽章。</p>}
       {state.alarm === "none" && <p>還沒有這一次的求救。下面先把規則說清楚。</p>}

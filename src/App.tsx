@@ -1,18 +1,32 @@
 import { useEffect, useReducer, useRef, type Dispatch } from "react"
 import { ASSUMPTIONS } from "./data.ts"
 import { Intro, Locate, StoodDown, WatchScreen } from "./flow.tsx"
-import { clockLabel } from "./motion.ts"
 import {
   type Action,
   type NextStep,
   type Role,
   type StepButton,
+  displayClock,
   initialState,
   nextStep,
   reduce,
   statusLine,
 } from "./model.ts"
 import { AedDesk, AiderPhone, CoordView, HandoverView, NeedView, RecordView, SceneView } from "./roles.tsx"
+import { SandboxAider, SandboxOverview, SandboxScene } from "./sandbox.tsx"
+
+const MAIN_ROLES: { id: Role; label: string }[] = [
+  { id: "scene", label: "現場求救者" },
+  { id: "aider", label: "附近急救員" },
+  { id: "coord", label: "醫療系統總覽" },
+]
+
+const MORE_ROLES: { id: Role; label: string }[] = [
+  { id: "need", label: "需要幫助的人" },
+  { id: "aed", label: "AED 場地" },
+  { id: "handover", label: "交給救護" },
+  { id: "record", label: "做完之後" },
+]
 
 const ROLES: { id: Role; label: string }[] = [
   { id: "need", label: "需要幫助的人" },
@@ -181,7 +195,7 @@ export default function App() {
           {step ? <NextBar step={step} dispatch={dispatch} /> : null}
           <div className="timebar" data-testid="timebar">
             <p>
-              示範時間 {clockLabel(state.tick)} · 人物在走動 · 人物是模擬的
+              示範時間 {displayClock(state)} · 人物是模擬的
             </p>
             <div className="time-actions">
               <button type="button" data-testid="play-toggle" aria-pressed={state.playing} onClick={() => dispatch({ type: "play", on: !state.playing })}>
@@ -190,6 +204,11 @@ export default function App() {
               <button type="button" data-testid="step-time" onClick={() => dispatch({ type: "step" })}>
                 下一刻
               </button>
+              {state.scripted ? (
+                <button type="button" data-testid="to-beat" onClick={() => dispatch({ type: "to-beat" })}>
+                  下一變化
+                </button>
+              ) : null}
             </div>
           </div>
           </div>
@@ -198,7 +217,7 @@ export default function App() {
           </p>
           <p className="switch-label">你正在看的角色</p>
           <div className="tabs" role="tablist" aria-label="你正在看的角色">
-            {ROLES.map((tab) => (
+            {(state.scripted ? MAIN_ROLES : ROLES).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -211,11 +230,29 @@ export default function App() {
               </button>
             ))}
           </div>
+          {state.scripted ? (
+            <details className="more-roles">
+              <summary>其他畫面</summary>
+              <div className="tabs">
+                {MORE_ROLES.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={state.role === tab.id}
+                    data-testid={`switch-${tab.id}`}
+                    onClick={() => dispatch({ type: "role", role: tab.id })}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </details>
+          ) : null}
           <section className="role" aria-label="角色畫面">
             {state.role === "need" && <NeedView state={state} dispatch={dispatch} />}
-            {state.role === "scene" && <SceneView state={state} dispatch={dispatch} />}
-            {state.role === "aider" && <AiderPhone state={state} dispatch={dispatch} />}
-            {state.role === "coord" && <CoordView state={state} dispatch={dispatch} />}
+            {state.role === "scene" && (state.scripted ? <SandboxScene state={state} dispatch={dispatch} /> : <SceneView state={state} dispatch={dispatch} />)}
+            {state.role === "aider" && (state.scripted ? <SandboxAider state={state} dispatch={dispatch} /> : <AiderPhone state={state} dispatch={dispatch} />)}
+            {state.role === "coord" && (state.scripted ? <SandboxOverview state={state} dispatch={dispatch} /> : <CoordView state={state} dispatch={dispatch} />)}
             {state.role === "aed" && <AedDesk state={state} dispatch={dispatch} />}
             {state.role === "handover" && <HandoverView state={state} dispatch={dispatch} />}
             {state.role === "record" && <RecordView state={state} dispatch={dispatch} />}

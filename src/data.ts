@@ -139,16 +139,16 @@ function stand(lat: number, lon: number, walkSec: number): Waypoint[] {
 }
 
 export const PEOPLE: Person[] = [
-  { id: "lam", name: "阿霖", kind: "aider", qualified: true, speed: 20, path: loopPath(line(ROUTES.lam.path, 41, 270)) },
-  { id: "ching", name: "阿晴", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22561, 95) },
+  { id: "lam", name: "阿霖", kind: "aider", qualified: true, speed: 8, path: stand(22.3109, 114.22518, 41) },
+  { id: "ching", name: "阿晴", kind: "aider", qualified: true, speed: 8, path: stand(22.3124, 114.2263, 214) },
   { id: "chun", name: "阿俊", kind: "aider", qualified: true, speed: 8, path: stand(22.3102, 114.2244, 113) },
   { id: "hang", name: "阿行", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22606, 116) },
-  { id: "wai", name: "阿蕙", kind: "aider", qualified: true, speed: 8, path: stand(22.31138, 114.22516, 120) },
-  { id: "bok", name: "阿博", kind: "aider", qualified: true, speed: 8, path: stand(22.31048, 114.22606, 122) },
-  { id: "yu", name: "阿瑜", kind: "aider", qualified: true, speed: 8, path: stand(22.31093, 114.22606, 133) },
+  { id: "wai", name: "阿蕙", kind: "aider", qualified: true, speed: 8, path: stand(22.31128, 114.22472, 264) },
+  { id: "bok", name: "阿博", kind: "aider", qualified: true, speed: 8, path: stand(22.31255, 114.22655, 267) },
+  { id: "yu", name: "阿瑜", kind: "aider", qualified: true, speed: 8, path: stand(22.3114, 114.2246, 80) },
   { id: "chi", name: "阿志", kind: "aider", qualified: true, speed: 8, path: stand(22.31183, 114.22606, 159) },
-  { id: "mei", name: "阿美", kind: "aider", qualified: true, speed: 8, path: stand(22.31048, 114.22651, 164) },
-  { id: "hong", name: "阿康", kind: "aider", qualified: true, speed: 8, path: stand(22.31183, 114.22651, 169) },
+  { id: "mei", name: "阿美", kind: "aider", qualified: true, speed: 8, path: stand(22.31255, 114.22645, 220) },
+  { id: "hong", name: "阿康", kind: "aider", qualified: true, speed: 8, path: stand(22.3127, 114.2264, 240) },
   { id: "tung", name: "阿彤", kind: "aider", qualified: true, speed: 8, path: stand(22.31093, 114.22651, 174) },
   { id: "jit", name: "阿哲", kind: "aider", qualified: true, speed: 8, path: stand(22.3099, 114.2252, 176) },
   { id: "chi2", name: "阿慈", kind: "aider", qualified: true, speed: 8, path: stand(22.3095, 114.2249, 174) },
