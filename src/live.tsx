@@ -31,8 +31,6 @@ export function Scene({
   const summary = claimSummary(state)
   const next = witness(state)
   const accepted = [...summary.going, ...summary.fetching]
-  const nobody =
-    state.alarm === "full" && summary.going.length === 0 && summary.fetching.length === 0
   return (
     <div data-testid="scene">
       <Who>
@@ -42,6 +40,9 @@ export function Scene({
             ? "你正在看：求助的人，和身旁的人"
             : "你正在看：現場的人"}
       </Who>
+      {accepted.length === 0 && (
+        <p>上面是下一步。下面是現場同時要做的事：打 999、按壓、看附近的 AED。</p>
+      )}
       {accepted.length > 0 && (
         <section className="claim-status" data-testid="claim-status">
           <h2>現在的情況</h2>
@@ -66,13 +67,13 @@ export function Scene({
                 dispatch({ type: "view", view: "aider" })
               }}
             >
-              看{next.name}的畫面：會顯示有人正在路上
+              下一步：看{next.name}的手機
             </button>
           )}
           {state.alarm === "full" && (
             <div className="verify-list">
-              <h3>請現場的人核實</h3>
-              <p>到場要由另一個人確認。只靠手機位置不行。確認之後才有徽章。</p>
+              <h3>請在場的另一個人確認</h3>
+              <p>只按了會去，沒有徽章。要另一個人看見他真的來了。只靠手機位置不行。</p>
               {accepted.map((aider) => (
                 <div key={aider.id} className="verify-row">
                   <span>
@@ -80,7 +81,7 @@ export function Scene({
                     {state.arrived[aider.id] ? " · 本人按了到達" : ""}
                   </span>
                   {state.verified[aider.id] ? (
-                    <strong className="badge">已核實</strong>
+                    <strong className="badge">已確認</strong>
                   ) : (
                     <button
                       type="button"
@@ -116,7 +117,7 @@ export function Scene({
             ? "若你還能說話，請打 999，或把電話交給身旁的人。"
             : "香港的緊急電話是 999。請用自己的電話打，開擴音，說出現在的位置。"}
         </p>
-        <p>這一頁不會撥號。救護車由消防處調派。鄰援沒有接入消防處，也不調度車輛。</p>
+        <p>這一頁不會撥號。救護車由消防處調派。生命鏈Samery 沒有接入消防處，也不調度車輛。</p>
         <button
           type="button"
           data-testid="called-999"
@@ -178,51 +179,11 @@ export function Scene({
         state={state}
         dispatch={dispatch}
         afterBanner={
-          <div className="stack tight">
-            <button
-              type="button"
-              className={state.alarm === "soft" ? "secondary" : "primary"}
-              data-testid="open-aider"
-              onClick={() => dispatch({ type: "view", view: "aider" })}
-            >
-              看急救員的畫面
-            </button>
-            <p className="fine">
-              {state.alarm === "soft"
-                ? "先看阿霖。他只收到「請看一看」，不是全屏高度警報。"
-                : "先看最近的阿霖。他收到的是高度警報。點下面的名字，可以比較三種通知。"}
-            </p>
-            {nobody && !state.expanded && (
-              <button
-                type="button"
-                className="secondary"
-                data-testid="expand"
-                onClick={() => dispatch({ type: "expand" })}
-              >
-                改看另一條路：45 秒內沒有人認領
-              </button>
-            )}
-            {state.alarm === "soft" && (
-              <>
-                <button
-                  type="button"
-                  className="primary"
-                  data-testid="watch-confirm"
-                  onClick={() => dispatch({ type: "watch-confirm" })}
-                >
-                  現場確認：需要幫助
-                </button>
-                <button
-                  type="button"
-                  className="quiet"
-                  data-testid="watch-down"
-                  onClick={() => dispatch({ type: "watch-down" })}
-                >
-                  佩戴者沒事，結束這次信號
-                </button>
-              </>
-            )}
-          </div>
+          <p className="fine">
+            {state.alarm === "soft"
+              ? "點名字可打開那個人的手機。他只收到「請看一看」，不是高度警報。要確認或結束，用上面的下一步。"
+              : "點名字可打開那個人的手機。最近的一位，和「如果沒有人說會去」，都在上面的下一步。"}
+          </p>
         }
       />
 
@@ -346,19 +307,8 @@ export function AiderView({
         {state.alarm === "soft" && <p className="tier-name">這次不是高度警報</p>}
         <h2>{headline}</h2>
         <p className="where" data-testid="incident-place">
-          {spot.name}
+          {spot.name} · 約 {aider.meters} 米
         </p>
-        <p className="distance">約 {aider.meters} 米</p>
-        <div className="route-bar" aria-hidden="true">
-          <span>你</span>
-          <i />
-          <span>{aider.meters} 米</span>
-          <i />
-          <span>求救點</span>
-        </div>
-        {state.expanded && mine === "none" && aider.ring === "near" && state.alarm === "full" && (
-          <p>範圍已擴大。你這裡會再響一次。仍然可以不去。</p>
-        )}
         {mine === "refused" && (
           <p data-testid="refused-note">
             已記下：這次不去。沒有處分，也沒有拒絕次數上限。這次已有 {refusalCount(state)} 人按了不去。
@@ -412,6 +362,21 @@ export function AiderView({
               這次不去
             </button>
           )}
+          {(mine === "going" || mine === "fetching") && witness(state) && (
+            <button
+              type="button"
+              className="primary"
+              data-testid="see-witness"
+              onClick={() => {
+                const next = witness(state)
+                if (!next) return
+                dispatch({ type: "select", id: next.id })
+                dispatch({ type: "view", view: "aider" })
+              }}
+            >
+              下一步：看{witness(state)?.name}的手機
+            </button>
+          )}
           {(mine === "going" || mine === "fetching") && (
             <button
               type="button"
@@ -420,18 +385,28 @@ export function AiderView({
               onClick={() => dispatch({ type: "arrive", id: aider.id })}
             >
               {state.arrived[aider.id]
-                ? "已按到達，仍未核實"
+                ? "已按到達，還要現場的人確認"
                 : mine === "fetching"
                   ? "我已把 AED 帶到"
                   : "我到達現場"}
             </button>
           )}
         </div>
+        <div className="route-bar" aria-hidden="true">
+          <span>你</span>
+          <i />
+          <span>{aider.meters} 米</span>
+          <i />
+          <span>求救點</span>
+        </div>
+        {state.expanded && mine === "none" && aider.ring === "near" && state.alarm === "full" && (
+          <p>範圍已擴大。你這裡會再響一次。仍然可以不去。</p>
+        )}
         {(mine === "going" || mine === "fetching") && (
-          <p className="fine">按到達不會得到徽章。要等現場的另一個人確認，才算核實參與。</p>
+          <p className="fine">按了到達也不會有徽章。要等現場的另一個人確認。</p>
         )}
         <p className="fine">
-          {signalLabel(state)}。資格在示範裡標成已核實、仍有效。由誰認定尚未決定。你的即時位置不會公開給路人。只在自己去得了、現場也安全時才去。
+          {signalLabel(state)}。資格在示範裡標成已核實、仍有效。由誰認定尚未決定。你的位置不會公開給路人。只在自己去得了、現場也安全時才去。
         </p>
 
         {state.alarm === "full" && (
@@ -450,11 +425,6 @@ export function AiderView({
           </details>
         )}
 
-        {summary.going.length === 0 && summary.fetching.length === 0 && state.alarm === "full" && !state.expanded && (
-          <button type="button" className="secondary" data-testid="expand" onClick={() => dispatch({ type: "expand" })}>
-            若一直沒有人認領，45 秒後擴大範圍
-          </button>
-        )}
       </article>
       <Disclaimer />
     </div>
@@ -474,45 +444,29 @@ export function NetworkStory({
     claimSummary(state).fetching.length === 0
   return (
     <div data-testid="network">
-      <Who>你正在看：這次求救的網絡</Who>
+      <Who>你正在看：整張圖</Who>
       <h2>人、AED、急救員，之後還有救護交接</h2>
       <p>
-        圖上的急救員只給正在看示範的人。路人的畫面只看到 AED，和有沒有人正在前往，看不到每人的即時位置。
+        圖上的急救員只給正在看示範的你。路人的手機只看到 AED，和有沒有人正在前往，看不到每人的位置。
       </p>
       <p data-testid="notify-count">
         {state.alarm === "soft"
           ? `現在只通知 ${notifiedCount(state)} 人，請他們看一看。`
           : `這一輪通知 ${notifiedCount(state)} 人，同時送出。`}
       </p>
-      <BatchList state={state} dispatch={dispatch} />
       {state.alarm === "full" && (
         <p className="note" data-testid="not-notified">
-          {NOT_NOTIFIED.name}在附近約 {NOT_NOTIFIED.meters} 米，但{NOT_NOTIFIED.reason}。資格過期不會收到高度警報。
+          {NOT_NOTIFIED.name}在附近約 {NOT_NOTIFIED.meters} 米，但{NOT_NOTIFIED.reason}。資格過期的人不會收到高度警報。
         </p>
       )}
       {state.expanded && (
         <p className="note" data-testid="expanded-note">
-          通知範圍已擴大。外圈 6 人與這一輪同時收到，不是逐個詢問。未回應的人會再響一次，這不是處分。
+          通知範圍已擴大。外圈 6 人與這一輪同時收到，不是一個一個問。還沒回應的人會再響一次，這不是處分。
+          {nobody ? " 上面的下一步可以打開外圈的阿希。" : ""}
         </p>
       )}
-      <Assume>10 人、3／3／4 的分級，以及 45 秒，都是試行起點，尚未定案。</Assume>
-      {nobody && !state.expanded && (
-        <button type="button" className="secondary" data-testid="expand" onClick={() => dispatch({ type: "expand" })}>
-          45 秒內沒有人認領，擴大範圍
-        </button>
-      )}
-      {state.expanded && nobody && (
-        <button
-          type="button"
-          className="primary"
-          onClick={() => {
-            dispatch({ type: "select", id: "hei" })
-            dispatch({ type: "view", view: "aider" })
-          }}
-        >
-          看外圈的阿希
-        </button>
-      )}
+      <Assume>10 人、3／3／4 的分級，以及 45 秒，都是試行假設，尚未定案。</Assume>
+      <BatchList state={state} dispatch={dispatch} />
       <Disclaimer />
     </div>
   )
@@ -560,11 +514,11 @@ export function Handover({
             <dd>{state.aedHere ? "已帶到。有沒有電擊由機器判斷，這裡不填。" : "尚未帶到"}</dd>
           </div>
           <div>
-            <dt>核實參與</dt>
+            <dt>現場確認過</dt>
             <dd>{verified.map((row) => row.name).join("、") || "還沒有"}</dd>
           </div>
           <div>
-            <dt>只接受了通知</dt>
+            <dt>只按了會去</dt>
             <dd>{onlyAccepted.map((row) => row.name).join("、") || "沒有"}</dd>
           </div>
           <div>
@@ -585,7 +539,7 @@ export function Handover({
           {state.handedOver ? "看事後紀錄" : "救護人員已接手"}
         </button>
         {verified.length === 0 && (
-          <p className="fine">還沒有人被現場確認。可以照現況交接。只按了接受的人，仍然沒有徽章。</p>
+          <p className="fine">還沒有人被現場確認。可以照現況交接。只按了會去的人，仍然沒有徽章。</p>
         )}
       </article>
       <Disclaimer />
@@ -611,20 +565,21 @@ export function RecordView({
 
       <div className="rules">
         <article className="rule no">
-          <strong>接受通知</strong>
-          <span>按了「我前往」或「我去取 AED」。本身沒有徽章，榮譽分是 0。</span>
+          <strong>只是按了會去</strong>
+          <span>按了「我前往」或「我去取 AED」。紀錄上這叫接受通知。本身沒有徽章。</span>
         </article>
         <article className="rule yes">
-          <strong>核實參與</strong>
-          <span>現場的另一個人確認這個人確實到了，或把 AED 帶到。才有徽章。</span>
+          <strong>現場有人確認</strong>
+          <span>另一個人確認他確實到了，或把 AED 帶到。紀錄上這叫核實參與。才有徽章。</span>
         </article>
         <article className="rule near">
-          <strong>只是位置接近</strong>
-          <span>手機在附近，不能單獨領獎。位置只說明人到過一帶。</span>
+          <strong>人只是在附近</strong>
+          <span>手機在附近，不能單獨領徽章。位置只說明人到過一帶。</span>
         </article>
       </div>
 
-      <h3>這次你按下的人</h3>
+      <h3>這次按了會去的人</h3>
+      <p className="fine">只按了會去，和真的到場，是兩件事。只有真的到場才有徽章。沒有現金，也沒有贊助名字。</p>
       {rows.length === 0 ? (
         <p>還沒有人接受通知。拒絕的人不會出現在榮譽表裡。</p>
       ) : (
@@ -633,9 +588,9 @@ export function RecordView({
             <thead>
               <tr>
                 <th>誰</th>
-                <th>接受通知</th>
-                <th>核實參與</th>
-                <th>榮譽</th>
+                <th>按了會去</th>
+                <th>現場確認</th>
+                <th>徽章</th>
               </tr>
             </thead>
             <tbody>
@@ -660,14 +615,14 @@ export function RecordView({
           <thead>
             <tr>
               <th>對照</th>
-              <th>接受通知</th>
-              <th>核實參與</th>
-              <th>榮譽</th>
+              <th>按了會去</th>
+              <th>現場確認</th>
+              <th>徽章</th>
             </tr>
           </thead>
           <tbody>
             <tr data-testid="contrast-accept">
-              <td>只按了接受，沒有人確認到場</td>
+              <td>只按了會去，沒有人確認到場</td>
               <td>是</td>
               <td>否</td>
               <td>0</td>
@@ -692,7 +647,7 @@ export function RecordView({
           </button>
         )}
         <button type="button" className="quiet" data-testid="restart" onClick={() => dispatch({ type: "restart" })}>
-          再看一次這次求救
+          重新看一次
         </button>
       </div>
       <Disclaimer />

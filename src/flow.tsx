@@ -10,19 +10,9 @@ export function Intro({ dispatch }: { dispatch: Dispatch<Action> }) {
       <p className="kicker">一次虛構的求救</p>
       <h1>有人倒下。附近的人要同時知道。</h1>
       <p className="lede">
-        鄰援是一層急救協調網絡。它幫忙找到附近的人和 AED，並把已經做過的事交給救護人員。它不是另一個 999，也不是一張靜態的 AED 地圖。
+        生命鏈Samery 幫現場的人找到附近的急救員和 AED，再把做過的事交給救護人員。它不能代替 999，也不保證有人趕到。
       </p>
-      <NetworkNodes />
-      <p className="join">
-        求救把他們連起來：現場的人先打 999、開始按壓；急救員自己決定去不去；AED 要看得出來源和能不能拿到；救護人員到達後只做交接。
-      </p>
-      <ol className="path">
-        <li>發出求救，帶上位置</li>
-        <li>最近約 10 人同時收到，近的較響</li>
-        <li>有人前往，或其他人立刻看到；沒人去就擴大範圍</li>
-        <li>現場繼續 999、按壓、找 AED</li>
-        <li>交給救護人員。徽章只給核實過的參與</li>
-      </ol>
+      <p>請先選你是誰。看的時候，右上角可以隨時「重新看一次」。</p>
       <div className="stack">
         <button
           type="button"
@@ -50,10 +40,19 @@ export function Intro({ dispatch }: { dispatch: Dispatch<Action> }) {
           另一條路：手錶自動信號
         </button>
       </div>
-      <p className="fine">手錶不會被當成已確認的心臟驟停。這條路是附帶的，主路徑是有人主動求救。</p>
-      <Assume>下面六項都還沒有定案，只為了讓這次示範走得通。</Assume>
+      <p className="fine">手錶不會被當成已確認的心臟驟停。主要還是有人自己求救。</p>
+      <h2>接著會看到</h2>
+      <ol className="path">
+        <li>發出求救，並可以改正位置</li>
+        <li>最近約 10 人同時收到，近的較響</li>
+        <li>有人說會去，其他人立刻看到；沒人去就擴大範圍</li>
+        <li>現場的人打 999、按壓、找 AED</li>
+        <li>交給救護人員。只有現場確認過的人有徽章</li>
+      </ol>
+      <NetworkNodes />
+      <Assume>右上角「還沒決定的事」裡的六項，都只是試行假設，不是已經定案。</Assume>
       <Disclaimer />
-      <p className="fine">依照內部討論稿 v0.1 做的可點示範。所有人物、地點、AED 和機構都是虛構。</p>
+      <p className="fine">人物、地點、AED 和機構都是虛構的示範。</p>
     </div>
   )
 }
@@ -79,10 +78,8 @@ export function Locate({
       <p className="place-now">
         現在的位置：<strong>{spot.name}</strong>
       </p>
-      <MapView state={state} dispatch={dispatch} mode="pick" />
+      <p>位置不準的話，先選下面其中一個，再發出求救。</p>
       <PlaceList state={state} dispatch={dispatch} />
-      <p className="fine">示範地點，不是真實案件。位置不準可以點上面改正。示範時間 {DEMO_CLOCK}。</p>
-      <Assume>街頭也可以由路人發起。真實第一個試點尚未決定。</Assume>
       <button
         type="button"
         className="primary"
@@ -91,7 +88,10 @@ export function Locate({
       >
         發出求救
       </button>
-      <p className="fine">發出後，最近約 10 位急救員會在同一秒收到通知，不是等一個人回覆才找下一個。</p>
+      <p className="fine">發出後，最近約 10 位急救員會在同一秒收到，不是等一個人回覆才找下一個。</p>
+      <MapView state={state} dispatch={dispatch} mode="pick" />
+      <p className="fine">也可以點地圖上的地點。這是虛構的海傍廣場，不是真實案件。示範時間 {DEMO_CLOCK}。</p>
+      <Assume>街頭也可以由路人發起。真實第一個試點尚未決定。</Assume>
       <Disclaimer />
     </div>
   )
@@ -116,9 +116,7 @@ export function WatchScreen({
       <p className="place-now">
         佩戴者的位置：<strong>{spot.name}</strong>
       </p>
-      <MapView state={state} dispatch={dispatch} mode="pick" />
-      <PlaceList state={state} dispatch={dispatch} />
-      <Assume>第一版是否包含手錶，尚未決定。這裡先把兩條路都做出來。</Assume>
+      <p>請選下面其中一件。</p>
       <div className="stack">
         <button
           type="button"
@@ -146,6 +144,9 @@ export function WatchScreen({
         </button>
       </div>
       <p className="fine">若眼前已經有人倒下，不要等系統確認，直接打 999。</p>
+      <PlaceList state={state} dispatch={dispatch} />
+      <MapView state={state} dispatch={dispatch} mode="pick" />
+      <Assume>第一版是否包含手錶，尚未決定。這裡先把兩條路都做出來。</Assume>
       <Disclaimer />
     </div>
   )
