@@ -65,6 +65,8 @@ export interface MapPlace {
 
 export const DISCLAIMER = "不代替 999，不保證有人到場，不指揮救護車。"
 
+export const HONOUR_REWARDS = "榮譽表彰、培訓或裝備、必要保障，以及以施救者名義捐出的物資"
+
 export const DEMO_CLOCK = "星期三 20:06"
 
 export const BUILDING = {
@@ -305,9 +307,9 @@ export const ASSUMPTIONS: Assumption[] = [
   },
   {
     n: "5",
-    title: "贊助和獎勵",
-    assumption: "試行假設：只顯示榮譽徽章，不發現金。畫面上沒有任何贊助機構的名字。",
-    open: "贊助只是方案裡的方向。沒有接觸任何機構，也沒有人同意。",
+    title: "獎勵",
+    assumption: `試行假設：徽章是榮譽記號，代表${HONOUR_REWARDS}。沒有可兌換積分、禮品積分、現金，畫面上也沒有贊助機構的名字。另一個人在現場確認到達，或確認 AED 送到，才有徽章。只按了會去、說會去，或只是人在附近，都沒有獎勵。接受後未到，沒有獎勵，也不記過。`,
+    open: "這四種獎勵仍是試行假設。沒有接觸任何機構，也沒有人同意。",
   },
   {
     n: "6",

@@ -1,5 +1,5 @@
 import { type Dispatch } from "react"
-import { BUILDING, PEOPLE } from "./data.ts"
+import { BUILDING, HONOUR_REWARDS, PEOPLE } from "./data.ts"
 import {
   MARK,
   actors,
@@ -211,7 +211,9 @@ export function SandboxAider({ state, dispatch }: { state: State; dispatch: Disp
           ) : null}
         </div>
         {state.block ? <p data-testid="aider-block">{state.block}</p> : null}
-        <p className="fine">拒絕沒有次數上限，也沒有處分。人還沒走到，不能確認拿到或到達。只按了前往，或只是位置接近，不算核實參與。</p>
+        <p className="fine">
+          拒絕沒有次數上限，也沒有處分。人還沒走到，不能確認拿到或到達。只按了前往，或只是位置接近，不算核實參與，也沒有徽章。確認之後，徽章代表{HONOUR_REWARDS}。
+        </p>
       </article>
       <h3>這一刻的協調</h3>
       <p>已經有人負責的，才列在下面。沒回應、圍觀、不通知不列在這裡。這裡不能改派。</p>
@@ -363,7 +365,9 @@ export function DrillRecord({ state }: { state: State }) {
       <p>示範時間 {displayClock(state)}。</p>
       <p>開始 CPR：{formatSpan(MARK.cpr)}（假設）。同一時間只有一個人按壓。</p>
       <p>AED 開始用於施救：{won ? `${formatSpan(won.at)}，${code} 號。` : "這一步還沒到。"} 其中路程是已查的步行，上樓是假設。</p>
-      <p>救護人員估計到達前，現場已經有人在 CPR。只按了前往，或只是位置接近，沒有徽章。徽章要等現場確認。</p>
+      <p>
+        救護人員估計到達前，現場已經有人在 CPR。只按了前往，或只是位置接近，沒有徽章。徽章要等現場另一個人確認，才代表{HONOUR_REWARDS}。沒有可兌換積分、禮品積分或現金。
+      </p>
     </section>
   )
 }

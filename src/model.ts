@@ -1,6 +1,7 @@
 import {
   type Person,
   type Tier,
+  HONOUR_REWARDS,
   personById,
   spotById,
   suggestedAed,
@@ -483,8 +484,8 @@ export function reduce(state: State, action: Action): State {
       return log(
         state,
         fetching
-          ? `現場的另一個人確認${person.name}把 AED 帶到。這次才有徽章。`
-          : `現場的另一個人確認${person.name}真的到了。這次才有徽章。`,
+          ? `現場的另一個人確認${person.name}把 AED 帶到。這次才有徽章，代表${HONOUR_REWARDS}。`
+          : `現場的另一個人確認${person.name}真的到了。這次才有徽章，代表${HONOUR_REWARDS}。`,
         {
           verified: { ...state.verified, [action.id]: true },
           aedHere: state.aedHere || fetching,

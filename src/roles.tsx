@@ -1,5 +1,5 @@
 import { type Dispatch } from "react"
-import { AEDS, BUILDING, HOSPITAL, ORGS, PEOPLE, googleHref, suggestedAed, tierLabel } from "./data.ts"
+import { AEDS, BUILDING, HONOUR_REWARDS, HOSPITAL, ORGS, PEOPLE, googleHref, suggestedAed, tierLabel } from "./data.ts"
 import { ROUTES } from "./routes.ts"
 import { clockLabel, metersBetween } from "./motion.ts"
 import {
@@ -116,7 +116,7 @@ export function SceneView({ state, dispatch }: { state: State; dispatch: Dispatc
           {accepted.length > 0 && state.alarm === "full" && (
             <div className="verify-list">
               <h3>請在場的另一個人確認</h3>
-              <p>只按了會去，沒有徽章。要另一個人看見他真的來了。只靠手機位置不行。</p>
+              <p>只按了會去，沒有徽章。要另一個人看見他真的來了。只靠手機位置不行。確認之後，徽章代表{HONOUR_REWARDS}。</p>
               {accepted.map((member) => (
                 <div key={member.person.id} className="verify-row">
                   <span>
@@ -389,7 +389,9 @@ export function AiderPhone({ state, dispatch }: { state: State; dispatch: Dispat
         )}
         <MapView state={state} mode="self" selfId={person.id} />
         <p className="fine">這張圖只顯示你自己和求救點、AED。其他急救員的即時位置不會出現在你的手機上，也不會公開給路人。</p>
-        {(mine === "going" || mine === "fetching") && <p className="fine">按了到達也不會有徽章。要等現場的另一個人確認。</p>}
+        {(mine === "going" || mine === "fetching") && (
+          <p className="fine">按了到達也不會有徽章。要等現場的另一個人確認。確認之後，徽章代表{HONOUR_REWARDS}。</p>
+        )}
         <p className="fine">
           {signalLabel(state)}。資格在示範裡標成已核實、仍有效。由誰認定尚未決定。只在自己去得了、現場也安全時才去。
         </p>
@@ -650,11 +652,13 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
       <div className="rules">
         <article className="rule no">
           <strong>只是按了會去</strong>
-          <span>按了「我前往」或「我去取 AED」。紀錄上這叫接受通知。本身沒有徽章。</span>
+          <span>按了「我前往」或「我去取 AED」。紀錄上這叫接受通知。本身沒有徽章，也沒有獎勵。</span>
         </article>
         <article className="rule yes">
           <strong>現場有人確認</strong>
-          <span>另一個人確認他確實到了，或把 AED 帶到。紀錄上這叫核實參與。才有徽章。</span>
+          <span>
+            另一個人確認他確實到了，或把 AED 帶到。紀錄上這叫核實參與。才有徽章。徽章代表{HONOUR_REWARDS}。沒有可兌換積分、禮品積分或現金。
+          </span>
         </article>
         <article className="rule near">
           <strong>人只是在附近</strong>
@@ -690,7 +694,7 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
       )}
       <p>{refused.length > 0 ? `這次不去：${refused.join("、")}。沒有處分，也沒有次數上限。` : "這次還沒有人按不去。拒絕沒有處分，也沒有次數上限。"}</p>
       {state.scripted && (elapsedSec(state) ?? -1) >= MARK.noshow && (
-        <p data-testid="no-show-record">接受後未到的人沒有徽章，也不記過。系統已立刻改派並擴大通知。</p>
+        <p data-testid="no-show-record">接受後未到的人沒有徽章，也沒有獎勵，並且不記過。系統已立刻改派並擴大通知。</p>
       )}
       <h3>規則對照</h3>
       <p className="fine">下面兩列不是這次的人，用來把規則說清楚。</p>
@@ -720,7 +724,7 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
           </tbody>
         </table>
       </div>
-      <Assume>榮譽只是徽章，不發現金。沒有任何贊助機構。由誰長期營運，尚未決定。</Assume>
+      <Assume>{`徽章代表${HONOUR_REWARDS}。沒有可兌換積分、禮品積分、現金，也沒有贊助機構的名字。由誰長期營運，尚未決定。`}</Assume>
       <button type="button" className="quiet" data-testid="restart" onClick={() => dispatch({ type: "restart" })}>
         重新看一次
       </button>
