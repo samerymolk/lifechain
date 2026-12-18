@@ -16,12 +16,15 @@ import {
   BEATS,
   MARK,
   NOTIFIED,
+  actionBlock,
   actors,
+  chooseAed,
   delivery,
   drillClock,
   drillEvents,
   elapsedSec,
   phaseLine,
+  sceneArrivals,
   soleSceneRunner,
   tickForBeat,
 } from "./drill.ts"
@@ -185,8 +188,18 @@ function responseMap(state: State): Record<string, ResponseKind> {
   for (const item of actors(state)) {
     if (item.id === "ban" || item.id === "sui" || item.id === "loi") continue
     if (item.label === "這次不去" || item.label === "叫停") responses[item.id] = "refused"
-    else if (item.label.startsWith("去取") || item.label === "已取到AED" || item.task.startsWith("去取")) responses[item.id] = "fetching"
-    else if (item.label === "前往現場" || item.label === "在正門" || item.label === "正在CPR" || item.label === "正在AED+CPR") responses[item.id] = "going"
+    else if (
+      item.label.startsWith("去取") ||
+      item.label === "已取到AED" ||
+      item.label === "在正門交接" ||
+      item.label === "正送上樓" ||
+      item.label === "正在使用AED" ||
+      item.task.startsWith("去取")
+    ) {
+      responses[item.id] = "fetching"
+    } else if (item.label === "前往現場" || item.label === "在正門" || item.label === "協助" || item.label === "正在CPR" || item.label === "正在AED+CPR") {
+      responses[item.id] = "going"
+    }
   }
   return responses
 }
@@ -198,7 +211,7 @@ function realize(state: State): State {
   const seen = new Set(state.seen)
   const log = [...state.log]
   if (elapsed != null) {
-    for (const event of drillEvents()) {
+    for (const event of drillEvents(state)) {
       if (event.at <= elapsed && !seen.has(event.id)) {
         seen.add(event.id)
         log.push({ t: clockFromCollapse(event.at), text: event.text })
@@ -206,8 +219,11 @@ function realize(state: State): State {
     }
   }
   const verified = { ...state.verified }
-  if (elapsed != null && elapsed >= MARK.lamFloor) verified.lam = true
-  if (elapsed != null && elapsed >= MARK.chiFloor) verified.chi = true
+  if (elapsed != null) {
+    for (const row of sceneArrivals(state)) {
+      if (row.at <= elapsed) verified[row.id] = true
+    }
+  }
   if (won?.carrier) verified[won.carrier] = true
   return {
     ...state,
@@ -275,7 +291,19 @@ export function reduce(state: State, action: Action): State {
     case "lock": {
       if (!personById(action.id)) return state
       const at = elapsedSec(state) ?? 0
-      return realize({ ...state, locks: { ...state.locks, [action.id]: { reaction: action.reaction, at } }, block: "" })
+      if (action.reaction === "got" || action.reaction === "arrived") {
+        const block = actionBlock(state, action.id, action.reaction)
+        if (block) return { ...state, block }
+      }
+      const here = actors(state).find((item) => item.id === action.id)
+      let tasks = state.tasks
+      if (action.reaction === "going") {
+        tasks = { ...tasks, [action.id]: { task: "scene", at, lat: here?.lat, lon: here?.lon } }
+      }
+      if (action.reaction === "fetching") {
+        tasks = { ...tasks, [action.id]: { task: chooseAed(state, action.id), at, lat: here?.lat, lon: here?.lon } }
+      }
+      return realize({ ...state, tasks, locks: { ...state.locks, [action.id]: { reaction: action.reaction, at } }, block: "" })
     }
     case "reassign": {
       if (action.id === "ban") return { ...state, block: "這個人正在現場施救，不改派去取 AED。" }
@@ -284,7 +312,12 @@ export function reduce(state: State, action: Action): State {
         return { ...state, block: "他是現在唯一趕去現場的人。不把他調去取 AED，也不叫停。" }
       }
       const at = elapsedSec(state) ?? 0
-      return realize({ ...state, tasks: { ...state.tasks, [action.id]: { task: action.task, at } }, block: "" })
+      const here = actors(state).find((item) => item.id === action.id)
+      return realize({
+        ...state,
+        tasks: { ...state.tasks, [action.id]: { task: action.task, at, lat: here?.lat, lon: here?.lon } },
+        block: "",
+      })
     }
     case "tick":
       if (!state.playing) return state
@@ -779,11 +812,10 @@ function scriptedNext(state: State): NextStep {
   if (state.role === "aider") {
     const person = selectedPerson(state)
     return {
-      title: `${person.name}的任務`,
-      detail: "可以前往，也可以這次不去。沒有次數上限。地圖上會改顏色、文字和箭頭。",
+      title: "你的任務",
+      detail: "可以前往現場，也可以改去取 AED，或這次不去。沒有次數上限。名字只在這頁上方。",
       primary: step("我前往", [{ type: "lock", id: person.id, reaction: "going" }]),
       secondary: step("這次不去", [{ type: "lock", id: person.id, reaction: "refused" }]),
-      extra: step("看醫療系統總覽", [{ type: "role", role: "coord" }]),
     }
   }
   if (state.role === "coord") {
@@ -802,10 +834,18 @@ function scriptedNext(state: State): NextStep {
       secondary: step("看現場求救者", [{ type: "role", role: "scene" }]),
     }
   }
+  if (state.sender === "self") {
+    return {
+      title: "等現場的人幫忙",
+      detail: "你已經倒下，不用自己打 999，也不用自己按壓。這一頁不會撥號。分派在求救時自動完成。",
+      primary: elapsed != null && elapsed >= MARK.call ? step("下一變化", [{ type: "to-beat" }]) : step("發出求救", [{ type: "send" }], "send-signal"),
+      secondary: elapsed != null && elapsed >= MARK.call ? undefined : step("下一變化", [{ type: "to-beat" }]),
+    }
+  }
   if (elapsed == null || elapsed < MARK.call) {
     return {
       title: "發出求救",
-      detail: "路人主動求救會直接通知附近的人，並同時打 999。這一頁不會撥號。",
+      detail: "路人主動求救會直接通知附近的人，並同時打 999。這一頁不會撥號。在求救之前，不會說有人正來或 AED 已出動。",
       primary: step("發出求救", [{ type: "send" }], "send-signal"),
       secondary: step("下一變化", [{ type: "to-beat" }]),
     }
@@ -813,17 +853,15 @@ function scriptedNext(state: State): NextStep {
   if (!state.cpr && elapsed < MARK.cpr) {
     return {
       title: "先打 999，再開始按壓",
-      detail: "AED 送到之前，現場會顯示正在CPR。",
+      detail: "AED 送到之前，現場只有一個人按壓。這一頁不顯示急救員位置。",
       primary: step("已開始按壓", [{ type: "toggle", key: "cpr" }], "cpr"),
+      secondary: step("下一變化", [{ type: "to-beat" }]),
     }
   }
   return {
-    title: elapsed != null && elapsed >= MARK.crewFloor ? "看事後紀錄" : "看這一刻的現場",
-    detail: "這裡不顯示每位急救員的位置和電話末三碼。",
-    primary: step(elapsed != null && elapsed >= MARK.crewFloor ? "打開事後紀錄" : "看醫療系統總覽", [
-      { type: "role", role: elapsed != null && elapsed >= MARK.crewFloor ? "record" : "coord" },
-    ]),
-    secondary: step("下一變化", [{ type: "to-beat" }]),
+    title: "看這一刻的現場",
+    detail: "這裡不顯示每位急救員的位置和電話末三碼。可以看協調摘要，改派仍只在總覽。",
+    primary: step("下一變化", [{ type: "to-beat" }]),
   }
 }
 

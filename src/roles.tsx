@@ -14,12 +14,14 @@ import {
   rankedQualified,
   responseLabel,
   responseOf,
+  displayClock,
   scoreRows,
   selectedPerson,
   signalLabel,
   spotOf,
   witness,
 } from "./model.ts"
+import { aedVisuals, tailOf } from "./drill.ts"
 import { Assume, Disclaimer, PlaceLinks, PlaceList, Who } from "./bits.tsx"
 import { RescueTime } from "./RescueTime.tsx"
 import { formatSpan } from "./geo.ts"
@@ -504,6 +506,12 @@ export function AedDesk({ state, dispatch }: { state: State; dispatch: Dispatch<
   return (
     <div data-testid="role-aed">
       <Who>你正在看：AED 場地</Who>
+      {state.scripted ? (
+        <p data-testid="desk-clock">
+          這頁跟沙盤同一條時間：{displayClock(state)}。下面是場地自己核對機器。沙盤裡這三台現在是：
+          {aedVisuals(state).map((aed) => `${aed.code}號${aed.phase === "taken" ? "已取走" : aed.phase === "live" ? "正在響應" : aed.phase === "stopped" ? "已停止" : "尚未響應"}`).join("，")}。
+        </p>
+      ) : null}
       <h2>我負責的機器</h2>
       <p>選一個公開登記裡的場地。你只看到該處的 AED：位置、來源、能不能用、最後更新。沒有人同意接入。</p>
       <div className="spots" role="tablist" aria-label="場地">
@@ -523,7 +531,7 @@ export function AedDesk({ state, dispatch }: { state: State; dispatch: Dispatch<
           </header>
           <p>來源：{aed.source}</p>
           <p>{aed.detail}</p>
-          <p>最後更新：{state.aedChecked[aed.id] ? `示範 ${clockLabel(state.tick)} 剛剛核對` : aed.updated}</p>
+          <p>最後更新：{state.aedChecked[aed.id] ? `示範 ${state.scripted ? displayClock(state) : clockLabel(state.tick)} 剛剛核對` : aed.updated}</p>
           <p className="meters">
             步行約 {formatSpan(aed.walkSec)}（路線 {aed.walkM} 米）。直線約 {metersBetween(aed, spot)} 米。近，不代表拿得到。
           </p>
@@ -552,7 +560,9 @@ export function HandoverView({ state, dispatch }: { state: State; dispatch: Disp
       {state.alarm === "none" ? (
         <>
           <h2>還沒有求救可交接</h2>
-          <p>救護車由消防處經 999 調派。生命鏈Samery 不指揮車輛，也沒有接入消防處。</p>
+          <p>
+            {state.scripted ? `沙盤時間 ${displayClock(state)}。求救發出之後，這張表才用同一條時間。` : "救護車由消防處經 999 調派。生命鏈Samery 不指揮車輛，也沒有接入消防處。"}
+          </p>
         </>
       ) : (
         <article className="form">
@@ -562,9 +572,7 @@ export function HandoverView({ state, dispatch }: { state: State; dispatch: Disp
           <dl className="facts">
             <div>
               <dt>何時</dt>
-              <dd>
-                示範 {clockLabel(0)} 起，現在 {clockLabel(state.tick)}
-              </dd>
+              <dd>{state.scripted ? `沙盤時間 ${displayClock(state)}` : `示範 ${clockLabel(0)} 起，現在 ${clockLabel(state.tick)}`}</dd>
             </div>
             <div>
               <dt>位置</dt>
@@ -590,18 +598,22 @@ export function HandoverView({ state, dispatch }: { state: State; dispatch: Disp
             </div>
             <div>
               <dt>現場確認過</dt>
-              <dd>{verified.map((row) => row.name).join("、") || "還沒有"}</dd>
+              <dd>{verified.map((row) => (state.scripted ? tailOf(row.id) : row.name)).join("、") || "還沒有"}</dd>
             </div>
             <div>
               <dt>只按了會去</dt>
-              <dd>{onlyAccepted.map((row) => row.name).join("、") || "沒有"}</dd>
+              <dd>{onlyAccepted.map((row) => (state.scripted ? tailOf(row.id) : row.name)).join("、") || "沒有"}</dd>
             </div>
           </dl>
-          <RescueTime
-            walkSec={rankedQualified(state)[0]?.walkSec ?? 0}
-            floorSec={spotOf(state).floorSec}
-            name={rankedQualified(state)[0]?.person.name ?? "最近的人"}
-          />
+          {state.scripted ? (
+            <p>這頁跟沙盤同一條時間。人物用電話末三碼，不寫模擬姓名。救護車仍不是這套系統調派的。</p>
+          ) : (
+            <RescueTime
+              walkSec={rankedQualified(state)[0]?.walkSec ?? 0}
+              floorSec={spotOf(state).floorSec}
+              name={rankedQualified(state)[0]?.person.name ?? "最近的人"}
+            />
+          )}
           <h3>做過的事</h3>
           <ol className="timeline">
             {state.log.map((item, index) => (
@@ -626,7 +638,7 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
   const rows = scoreRows(state)
   const refused = Object.entries(state.responses)
     .filter(([, kind]) => kind === "refused")
-    .map(([id]) => PEOPLE.find((person) => person.id === id)?.name ?? id)
+    .map(([id]) => (state.scripted ? tailOf(id) : (PEOPLE.find((person) => person.id === id)?.name ?? id)))
   return (
     <div data-testid="role-record">
       <Who>你正在看：做完之後</Who>
@@ -666,7 +678,7 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id} data-testid={`score-${row.id}`}>
-                  <td>{row.name}</td>
+                  <td>{state.scripted ? tailOf(row.id) : row.name}</td>
                   <td>{row.accepted}</td>
                   <td>{row.verified}</td>
                   <td>{row.badge ? <span className="badge">徽章</span> : "0"}</td>

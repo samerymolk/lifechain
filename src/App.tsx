@@ -191,6 +191,8 @@ export default function App() {
 
       {state.screen === "app" && (
         <main className={`wrap live-top ${wide ? "wide" : ""}`} data-testid="live">
+          <section className="demo-controls" data-testid="demo-controls">
+          <p className="fine">下面是示範控制，不是這個角色自己會看到的操作。換角色、播放和下一刻都在這裡。</p>
           <div className="dock">
           {step ? <NextBar step={step} dispatch={dispatch} /> : null}
           <div className="timebar" data-testid="timebar">
@@ -212,11 +214,8 @@ export default function App() {
             </div>
           </div>
           </div>
-          <p className="status" data-testid="status-line">
-            {statusLine(state)}
-          </p>
-          <p className="switch-label">你正在看的角色</p>
-          <div className="tabs" role="tablist" aria-label="你正在看的角色">
+          <p className="switch-label">示範裡換一個角色。三個視角看同一條時間線。</p>
+          <div className="tabs" role="tablist" aria-label="示範裡換一個角色">
             {(state.scripted ? MAIN_ROLES : ROLES).map((tab) => (
               <button
                 key={tab.id}
@@ -248,6 +247,10 @@ export default function App() {
               </div>
             </details>
           ) : null}
+          </section>
+          <p className="status" data-testid="status-line">
+            {statusLine(state)}
+          </p>
           <section className="role" aria-label="角色畫面">
             {state.role === "need" && <NeedView state={state} dispatch={dispatch} />}
             {state.role === "scene" && (state.scripted ? <SandboxScene state={state} dispatch={dispatch} /> : <SceneView state={state} dispatch={dispatch} />)}

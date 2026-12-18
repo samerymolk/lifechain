@@ -37,15 +37,21 @@ interface LabelBox {
   y: number
   w: number
   h: number
+  parked?: boolean
 }
 
-let measureCtx: CanvasRenderingContext2D | null = null
-
-function textWidth(text: string): number {
-  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d")
-  if (!measureCtx) return text.length * 16 + 20
-  measureCtx.font = '800 13px "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", sans-serif'
-  return Math.ceil(measureCtx.measureText(text).width) + 20
+function measureChip(text: string, className: string): { w: number; h: number } {
+  const probe = document.createElement("span")
+  probe.className = className
+  probe.style.position = "absolute"
+  probe.style.left = "-9999px"
+  probe.style.top = "0"
+  probe.textContent = text
+  document.body.appendChild(probe)
+  const rect = probe.getBoundingClientRect()
+  probe.remove()
+  const ring = className.includes("alarm") ? 10 : 4
+  return { w: Math.ceil(rect.width) + ring, h: Math.ceil(rect.height) + ring }
 }
 
 function hits(a: LabelBox, b: LabelBox, gap: number): boolean {
@@ -56,15 +62,39 @@ function inside(box: LabelBox, width: number, height: number): boolean {
   return box.x >= 40 && box.y >= 40 && box.x + box.w <= width - 6 && box.y + box.h <= height - 6
 }
 
+function packRows(boxes: LabelBox[], width: number) {
+  const gap = 8
+  const left = 8
+  const ordered = [...boxes].sort((a, b) => b.weight - a.weight || b.w - a.w)
+  let x = left
+  let y = 74
+  let rowH = 0
+  for (const box of ordered) {
+    if (x > left && x + box.w > width - 6) {
+      x = left
+      y += rowH + gap
+      rowH = 0
+    }
+    box.x = x
+    box.y = y
+    box.parked = true
+    x += box.w + gap
+    rowH = Math.max(rowH, box.h)
+  }
+}
+
 function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[]): LabelBox[] {
   const size = map.getSize()
   const boxes: LabelBox[] = []
   for (const item of items) {
     const point = map.latLngToContainerPoint([item.lat, item.lon])
     if (point.x < 20 || point.y < 20 || point.x > size.x - 20 || point.y > size.y - 20) continue
-    const w = textWidth(item.text)
-    const h = 30
-    boxes.push({ ...item, ax: point.x, ay: point.y, x: point.x - w / 2, y: point.y - h / 2, w, h })
+    const chip = measureChip(item.text, item.className)
+    boxes.push({ ...item, ax: point.x, ay: point.y, x: point.x - chip.w / 2, y: point.y - chip.h / 2, w: chip.w, h: chip.h })
+  }
+  if (size.x < 720) {
+    packRows(boxes, size.x)
+    return boxes
   }
   const placed: LabelBox[] = []
   const ordered = [...boxes].sort((a, b) => b.weight - a.weight || a.ay - b.ay)
@@ -98,9 +128,21 @@ function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" |
         parked = true
       }
     }
+    box.parked = parked
     placed.push(box)
   }
   return boxes
+}
+
+function shortLeg(lat: number, lon: number, toLat: number, toLon: number): [number, number][] {
+  const dlat = toLat - lat
+  const dlon = toLon - lon
+  const len = Math.hypot(dlat, dlon) || 1
+  const step = Math.min(0.00028, len)
+  return [
+    [lat, lon],
+    [lat + (dlat / len) * step, lon + (dlon / len) * step],
+  ]
 }
 
 function edgePoint(box: LabelBox): { x: number; y: number } | null {
@@ -119,11 +161,23 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
   const node = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
+  const initialMode = useRef(mode)
 
   useEffect(() => {
     const el = node.current
     if (!el || mapRef.current) return
-    const map = L.map(el, { zoomControl: true, scrollWheelZoom: false }).setView([BUILDING.lat, BUILDING.lon], 17)
+    const map = L.map(el, { zoomControl: true, scrollWheelZoom: false })
+    if (initialMode.current === "scene") {
+      map.fitBounds(
+        L.latLngBounds([
+          [BUILDING.lat, BUILDING.lon],
+          ...AEDS.map((aed) => [aed.lat, aed.lon] as [number, number]),
+        ]),
+        { padding: [56, 56], maxZoom: 18 },
+      )
+    } else {
+      map.setView([BUILDING.lat, BUILDING.lon], 17)
+    }
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 貢獻者',
@@ -174,18 +228,19 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
       const showPeople = mode === "coord" || mode === "self"
       const people = showPeople ? actors(state).filter((item) => (mode === "self" ? item.id === selfId : true)) : []
       for (const item of people) {
-        if (!item.arrow || mode === "scene") continue
+        if (mode === "scene") continue
         const color = TONE[item.tone] ?? "#8a8175"
-        L.polyline(
-          [
-            [item.lat, item.lon],
-            [item.arrow.lat, item.arrow.lon],
-          ],
-          { color, weight: 4, opacity: 0.9 },
-        ).addTo(layer)
-        const angle = (Math.atan2(item.arrow.lon - item.lon, item.arrow.lat - item.lat) * 180) / Math.PI
-        const mid = { lat: item.lat + (item.arrow.lat - item.lat) * 0.72, lon: item.lon + (item.arrow.lon - item.lon) * 0.72 }
-        L.marker([mid.lat, mid.lon], {
+        const path = item.trail && item.trail.length > 1
+          ? item.trail.map((spot) => [spot.lat, spot.lon] as [number, number])
+          : item.arrow
+            ? shortLeg(item.lat, item.lon, item.arrow.lat, item.arrow.lon)
+            : null
+        if (!path) continue
+        L.polyline(path, { color, weight: 4, opacity: 0.85, dashArray: "7 8" }).addTo(layer)
+        const end = path[path.length - 1]
+        const prev = path[Math.max(0, path.length - 2)]
+        const angle = (Math.atan2(end[1] - prev[1], end[0] - prev[0]) * 180) / Math.PI
+        L.marker(end, {
           icon: L.divIcon({
             className: "map-dot",
             html: `<span class="arrow-head" style="color:${color};transform:rotate(${angle}deg)">➤</span>`,
@@ -199,15 +254,27 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
 
       const labels: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[] = []
       for (const item of people) {
-        const text = `${item.tail}${item.label ? ` ${item.label}` : ""}`
+        if (!item.label) {
+          L.marker([item.lat, item.lon], {
+            icon: L.divIcon({
+              className: "map-dot",
+              html: `<i class="pin-dot" style="background:${TONE[item.tone] ?? "#8a8175"}"></i>`,
+              iconSize: [8, 8],
+              iconAnchor: [6, 6],
+            }),
+            keyboard: false,
+            interactive: false,
+          }).addTo(layer)
+          continue
+        }
         labels.push({
           lat: item.lat,
           lon: item.lon,
-          text,
-          className: `chip ${item.tone}${item.label ? "" : " tail-only"}`,
-          tip: `${item.tail} 是模擬電話末三碼。${item.label || "尚未有任務"}。沒有真實地址，所以沒有谷歌地圖連結。`,
+          text: `${item.tail} ${item.label} · ${item.zone}`,
+          className: `chip ${item.tone}${item.alarm ? " alarm" : ""}`,
+          tip: `${item.tail} 是模擬電話末三碼。${item.label}，人在${item.zone}。${item.alarm ? "這人在最近幾位裡，警報較高。" : ""}沒有真實地址，所以沒有谷歌地圖連結。`,
           color: TONE[item.tone] ?? "#8a8175",
-          weight: item.label ? 1 : 0.6,
+          weight: item.alarm ? 2 : 1,
         })
       }
 
@@ -252,16 +319,18 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
 
       if (mode === "scene" && patient) {
         const helping = actors(state).some((item) => item.label === "正在AED+CPR")
-        const cpr = state.cpr || actors(state).some((item) => item.label === "正在CPR" || item.label === "正在AED+CPR")
-        labels.push({
-          lat: patient.lat,
-          lon: patient.lon,
-          text: helping ? "正在AED+CPR" : cpr ? "正在CPR" : "患者",
-          className: `chip ${helping || cpr ? "green" : "red"}`,
-          tip: "現場狀態。這裡不顯示急救員位置。",
-          color: "#1d8a45",
-          weight: 3,
-        })
+        const cpr = state.cpr || actors(state).some((item) => item.label === "正在CPR")
+        if (helping || cpr) {
+          labels.push({
+            lat: patient.lat + 0.00018,
+            lon: patient.lon - 0.00012,
+            text: helping ? "正在AED+CPR" : "正在CPR",
+            className: "chip green",
+            tip: "現場狀態。這裡不顯示急救員位置。同一時間只有一個人按壓。",
+            color: "#1d8a45",
+            weight: 3,
+          })
+        }
       }
 
       const crew = crewVisual(state)
@@ -305,7 +374,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
               [from.lat, from.lng],
               [to.lat, to.lng],
             ],
-            { color: box.color, weight: 1.5, opacity: 0.85 },
+            { color: "#5c5348", weight: 1.25, opacity: 0.9 },
           ).addTo(layer)
         }
         L.marker([box.lat, box.lon], {

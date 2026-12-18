@@ -4,7 +4,11 @@ import {
   MARK,
   actors,
   aedVisuals,
+  delivery,
+  HIGH_ALARM,
+  NOTIFIED,
   drillRows,
+  elapsedSec,
   responsibilities,
   sceneStatus,
   soleSceneRunner,
@@ -15,7 +19,30 @@ import { type Action, type State, displayClock } from "./model.ts"
 import { Disclaimer, PlaceLinks, Who } from "./bits.tsx"
 import { MapView } from "./MapView.tsx"
 
-const AIDERS = ["lam", "ching", "wai", "bok", "chi", "chun", "hang"]
+const AIDERS = ["lam", "ching", "wai", "bok", "chi", "chun", "hang", "yu"]
+
+function SceneBoard({ state }: { state: State }) {
+  const rows = actors(state)
+  const compressing = rows.some((item) => item.label === "正在CPR" || item.label === "正在AED+CPR")
+  const coming = rows.some((item) => item.label === "前往現場" || item.label === "在正門" || item.label === "協助")
+  const fetching = rows.some((item) => item.task.startsWith("去取") && item.label !== "不用再送" && item.label !== "這次不去" && item.label !== "叫停")
+  return (
+    <section data-testid="coordination">
+      <h3>這一刻的協調</h3>
+      <p>這像在看一場已經開始的協調。分派在求救時自動完成，這裡不能改派，也看不到急救員是誰。</p>
+      <ul className="place-links">
+        <li>{compressing ? "有一個人正在按壓。" : "還沒有人按壓。"}</li>
+        <li>{coming ? "有人正趕去，或已在旁邊幫忙。" : "目前沒有人趕去現場。"}</li>
+        <li>{fetching ? "有人正在取或送 AED。" : "目前沒有人在送 AED。"}</li>
+        {aedVisuals(state).map((aed) => (
+          <li key={aed.id}>
+            {aed.code}號：{aed.phase === "taken" ? "已取走" : aed.phase === "live" ? "正在響應" : aed.phase === "stopped" ? "已停止" : "尚未響應"}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
 
 export function SandboxScene({ state, dispatch }: { state: State; dispatch: Dispatch<Action> }) {
   const status = sceneStatus(state)
@@ -35,23 +62,32 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
         <p data-testid="scene-aed">{status.aed}</p>
         <p data-testid="scene-crew">{status.crew}</p>
       </div>
-      <section className="cpr">
-        <h2>請先打 999，然後按壓</h2>
-        <ol>
-          <li>沒有反應、沒有正常呼吸，就開始按。</li>
-          <li>雙手交疊，放在胸口中央，用力、快速。</li>
-          <li>AED 送到就打開，照機器的聲音做。</li>
-        </ol>
-        <p>這一頁不會撥號。救護車由消防處經 999 調派。</p>
-        <div className="stack tight">
-          <button type="button" data-testid="called-999" aria-pressed={state.called999} onClick={() => dispatch({ type: "toggle", key: "called999" })}>
-            {state.called999 ? "已記下：打了 999" : "我已打 999"}
-          </button>
-          <button type="button" className="secondary" data-testid="cpr" aria-pressed={state.cpr} onClick={() => dispatch({ type: "toggle", key: "cpr" })}>
-            {state.cpr ? "已記下：開始按壓" : "已開始按壓"}
-          </button>
-        </div>
-      </section>
+      <SceneBoard state={state} />
+      {self ? (
+        <section className="cpr" data-testid="patient-self">
+          <h2>你不用自己做這些</h2>
+          <p>你已經倒下。打 999 和胸外按壓由現場的人做。這一頁不會叫你自己打 999，也不會叫你自己按壓，也不會撥號。</p>
+          <p>救護車仍由消防處經 999 調派。系統不調派救護車。</p>
+        </section>
+      ) : (
+        <section className="cpr">
+          <h2>請先打 999，然後按壓</h2>
+          <ol>
+            <li>沒有反應、沒有正常呼吸，就開始按。</li>
+            <li>雙手交疊，放在胸口中央，用力、快速。</li>
+            <li>AED 送到就打開，照機器的聲音做。</li>
+          </ol>
+          <p>這一頁不會撥號。救護車由消防處經 999 調派。同一時間只由一個人按壓。</p>
+          <div className="stack tight">
+            <button type="button" data-testid="called-999" aria-pressed={state.called999} onClick={() => dispatch({ type: "toggle", key: "called999" })}>
+              {state.called999 ? "已記下：打了 999" : "我已打 999"}
+            </button>
+            <button type="button" className="secondary" data-testid="cpr" aria-pressed={state.cpr} onClick={() => dispatch({ type: "toggle", key: "cpr" })}>
+              {state.cpr ? "已記下：開始按壓" : "已開始按壓"}
+            </button>
+          </div>
+        </section>
+      )}
       <h3>真實地點</h3>
       <PlaceLinks />
       <Disclaimer />
@@ -111,8 +147,11 @@ export function SandboxAider({ state, dispatch }: { state: State; dispatch: Disp
             這次不去
           </button>
         </div>
-        <p className="fine">拒絕沒有次數上限，也沒有處分。只按了前往，或只是位置接近，不算核實參與。</p>
+        {state.block ? <p data-testid="aider-block">{state.block}</p> : null}
+        <p className="fine">拒絕沒有次數上限，也沒有處分。人還沒走到，不能確認拿到或到達。只按了前往，或只是位置接近，不算核實參與。</p>
       </article>
+      <h3>這一刻的協調</h3>
+      <p>已經有人負責的，才列在下面。沒回應、圍觀、不通知不列在這裡。這裡不能改派。</p>
       <h3>已經有人負責</h3>
       <ul className="place-links" data-testid="duties">
         {responsibilities(state).map((row) => (
@@ -147,6 +186,7 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
         <li><i className="swatch blue" />去取 AED</li>
         <li><i className="swatch green" />正在施救</li>
         <li><i className="swatch yellow" />未決定</li>
+        <li>外圈較深的是高度警報，最近約 10 人裡的最近幾位。</li>
         <li><i className="swatch gray" />不去、沒回應、圍觀、不通知</li>
         <li><i className="swatch red" />患者</li>
         <li><i className="swatch cyan" />救護人員估計</li>
@@ -161,16 +201,19 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
           </li>
         ))}
       </ul>
-      <h3>模擬反應</h3>
+      <h3>這次通知的人</h3>
+      <p data-testid="notified-count">通知最近 {NOTIFIED.length} 人。其中最近 {HIGH_ALARM.length} 人是高度警報，地圖標籤有較深的外圈。</p>
       <ul className="rescue-list" data-testid="reaction-list">
-        {rows.map((item) => (
+        {rows.filter((item) => NOTIFIED.includes(item.id)).map((item) => (
           <li key={item.id} data-testid={`reaction-${item.id}`}>
             <button type="button" onClick={() => dispatch({ type: "select", id: item.id })}>
-              <strong>{item.tail}</strong> {item.label} · {item.zone}
+              <strong>{item.tail}</strong> {item.alarm ? "高度警報 · " : ""}
+              {item.label} · {item.zone}
             </button>
           </li>
         ))}
       </ul>
+      <p className="fine">現場發現的人、圍觀和資格已過的人沒有在這次通知名單裡。</p>
       {selected ? (
         <div className="stack tight" data-testid="reassign">
           <p>選中 {selected.tail}。{sole === selected.id ? "他是現在唯一趕去現場的人。" : "可以改派或叫停。"}</p>
@@ -204,22 +247,31 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
           </li>
         ))}
       </ol>
-      <p data-testid="total-compare">
-        1 號在 {formatSpan(MARK.fsUse)} 開始用於施救。救護人員估計在 {formatSpan(MARK.crewFloor)} 到 8 樓，當時現場已在 CPR。救護站就在附近，這不是保證提早的時間，也不是調度。
-      </p>
+      <p data-testid="total-compare">{usedLine(state)}</p>
       <PlaceLinks />
       <Disclaimer />
     </div>
   )
 }
 
+function usedLine(state: State): string {
+  const elapsed = elapsedSec(state)
+  const won = elapsed == null ? null : delivery(state, elapsed)
+  const code = won ? ({ fs: "1", prince: "2", mtr: "3" } as Record<string, string>)[won.id] : ""
+  const used = won ? `${code} 號在 ${formatSpan(won.at)} 開始用於施救。` : `主線若 1 號的人一路送到，會在 ${formatSpan(MARK.fsUse)} 開始用於施救。若那人停下，狀態會改寫實際送到的那一台。`
+  return `${used}救護人員估計在 ${formatSpan(MARK.crewFloor)} 到 8 樓，當時現場已在 CPR。救護站就在附近，這不是保證提早的時間，也不是調度。`
+}
+
 export function DrillRecord({ state }: { state: State }) {
-  const won = state.usedAedId
+  const elapsed = elapsedSec(state)
+  const won = elapsed == null ? null : delivery(state, elapsed)
+  const code = won ? ({ fs: "1", prince: "2", mtr: "3" } as Record<string, string>)[won.id] : ""
   return (
     <section data-testid="drill-record">
       <h2>這次沙盤記下的時間</h2>
-      <p>開始 CPR：{formatSpan(MARK.cpr)}（假設）。</p>
-      <p>AED 開始用於施救：{won ? `${formatSpan(MARK.fsUse)}，1 號。` : "這一步還沒到。"} 其中路程是已查的步行，上樓是假設。</p>
+      <p>示範時間 {displayClock(state)}。</p>
+      <p>開始 CPR：{formatSpan(MARK.cpr)}（假設）。同一時間只有一個人按壓。</p>
+      <p>AED 開始用於施救：{won ? `${formatSpan(won.at)}，${code} 號。` : "這一步還沒到。"} 其中路程是已查的步行，上樓是假設。</p>
       <p>救護人員估計到達前，現場已經有人在 CPR。只按了前往，或只是位置接近，沒有徽章。徽章要等現場確認。</p>
     </section>
   )

@@ -33,13 +33,13 @@ export function Intro({ dispatch }: { dispatch: Dispatch<Action> }) {
       </div>
       <h2>其他畫面</h2>
       <div className="stack">
-        <button type="button" className="secondary" data-testid="enter-aed" onClick={() => dispatch({ type: "open-role", role: "aed" })}>
+        <button type="button" className="secondary" data-testid="enter-aed" onClick={() => dispatch({ type: "start-drill", role: "aed", sender: "bystander" })}>
           AED 場地
         </button>
-        <button type="button" className="quiet" data-testid="enter-handover" onClick={() => dispatch({ type: "open-role", role: "handover" })}>
+        <button type="button" className="quiet" data-testid="enter-handover" onClick={() => dispatch({ type: "start-drill", role: "handover", sender: "bystander" })}>
           交給救護人員
         </button>
-        <button type="button" className="quiet" data-testid="enter-record" onClick={() => dispatch({ type: "open-role", role: "record" })}>
+        <button type="button" className="quiet" data-testid="enter-record" onClick={() => dispatch({ type: "start-drill", role: "record", sender: "bystander" })}>
           做完之後的紀錄
         </button>
       </div>
