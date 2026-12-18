@@ -24,6 +24,7 @@ import {
   drillEvents,
   elapsedSec,
   phaseLine,
+  fetchLeaveBlock,
   sceneArrivals,
   soleSceneRunner,
   tickForBeat,
@@ -291,6 +292,10 @@ export function reduce(state: State, action: Action): State {
     case "lock": {
       if (!personById(action.id)) return state
       const at = elapsedSec(state) ?? 0
+      if (action.reaction === "fetching") {
+        const block = fetchLeaveBlock(state, action.id)
+        if (block) return { ...state, block }
+      }
       if (action.reaction === "got" || action.reaction === "arrived") {
         const block = actionBlock(state, action.id, action.reaction)
         if (block) return { ...state, block }
@@ -306,7 +311,10 @@ export function reduce(state: State, action: Action): State {
       return realize({ ...state, tasks, locks: { ...state.locks, [action.id]: { reaction: action.reaction, at } }, block: "" })
     }
     case "reassign": {
-      if (action.id === "ban") return { ...state, block: "這個人正在現場施救，不改派去取 AED。" }
+      const compressing = actors(state).find((item) => item.id === action.id)
+      if (action.id === "ban" || compressing?.label === "正在CPR" || compressing?.label === "正在AED+CPR") {
+        return { ...state, block: "這個人正在按壓，不改派去取 AED。" }
+      }
       const sole = soleSceneRunner(state)
       if (sole === action.id && action.task !== "scene") {
         return { ...state, block: "他是現在唯一趕去現場的人。不把他調去取 AED，也不叫停。" }
@@ -810,12 +818,17 @@ function openAider(id: string): Action[] {
 function scriptedNext(state: State): NextStep {
   const elapsed = elapsedSec(state)
   if (state.role === "aider") {
-    const person = selectedPerson(state)
+    if (elapsed == null || elapsed < MARK.call) {
+      return {
+        title: "還沒有求救",
+        detail: "求救發出之前，這裡不會請你出發，也不會開始分派。",
+        primary: step("下一變化", [{ type: "to-beat" }]),
+      }
+    }
     return {
       title: "你的任務",
-      detail: "可以前往現場，也可以改去取 AED，或這次不去。沒有次數上限。名字只在這頁上方。",
-      primary: step("我前往", [{ type: "lock", id: person.id, reaction: "going" }]),
-      secondary: step("這次不去", [{ type: "lock", id: person.id, reaction: "refused" }]),
+      detail: "下面的按鈕只跟你現在的任務和位置。正在按壓的人，和唯一趕去現場的人，不能改去取 AED。",
+      primary: step("下一變化", [{ type: "to-beat" }]),
     }
   }
   if (state.role === "coord") {

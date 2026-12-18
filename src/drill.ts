@@ -731,9 +731,22 @@ export function soleSceneRunner(state: DrillInput): string | null {
   const elapsed = elapsedSec(state)
   if (elapsed == null) return null
   const ids = actors(state)
-    .filter((item) => item.id !== "ban" && item.task === "前往現場" && (item.label === "前往現場" || item.label === "在正門" || item.label === "正在CPR" || item.label === "正在AED+CPR"))
+    .filter((item) => {
+      if (item.id === "ban") return false
+      if (item.label === "正在CPR" || item.label === "正在AED+CPR") return true
+      return item.task === "前往現場" && (item.label === "前往現場" || item.label === "在正門")
+    })
     .map((item) => item.id)
   return ids.length === 1 ? ids[0] : null
+}
+
+export function fetchLeaveBlock(state: DrillInput, id: string): string {
+  const mine = actors(state).find((item) => item.id === id)
+  if (mine?.label === "正在CPR" || mine?.label === "正在AED+CPR") {
+    return "你正在按壓。同一時間只有一個人按壓，不能改去取 AED。"
+  }
+  if (soleSceneRunner(state) === id) return "你是現在唯一趕去現場的人。不能改去取 AED。"
+  return ""
 }
 
 export const NOTIFIED = ["lam", "jit", "chun", "wai", "chi2", "yu", "hang", "chi", "ching", "bok"]

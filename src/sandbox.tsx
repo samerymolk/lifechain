@@ -21,6 +21,43 @@ import { MapView } from "./MapView.tsx"
 
 const AIDERS = ["lam", "ching", "wai", "bok", "chi", "chun", "hang", "yu"]
 
+type AiderAction = "go" | "fetch" | "got" | "arrive" | "refuse"
+
+function aiderActions(state: State, id: string): { actions: AiderAction[]; note: string } {
+  const elapsed = elapsedSec(state)
+  const mine = actors(state).find((item) => item.id === id)
+  if (elapsed == null || elapsed < MARK.call || !mine) {
+    return { actions: [], note: "求救還沒發出。這裡不會請你出發，也不會開始分派。" }
+  }
+  const compressing = mine.label === "正在CPR" || mine.label === "正在AED+CPR"
+  if (compressing) {
+    return { actions: ["refuse"], note: "你正在按壓。同一時間只有一個人按壓，不能改去取 AED。" }
+  }
+  const stopped = mine.label === "不用再送" || mine.label === "叫停" || mine.label === "這次不去" || mine.label === "沒回應" || mine.label === ""
+  if (stopped) return { actions: ["go", "fetch", "refuse"], note: "你可以前往現場，或去取 AED，也可以這次不去。" }
+  const fetching = mine.task.startsWith("去取")
+  const carrying = mine.label === "已取到AED" || mine.label === "在正門交接" || mine.label === "正送上樓" || mine.label === "正在使用AED"
+  if (fetching) {
+    return {
+      actions: carrying ? ["got", "refuse"] : ["fetch", "refuse"],
+      note: carrying ? "你已經走到這台 AED，可以確認拿到。" : "你的任務是去取 AED。人還沒走到機器，不能確認拿到。",
+    }
+  }
+  const scene = mine.task === "前往現場" || mine.label === "前往現場" || mine.label === "在正門" || mine.label === "協助"
+  if (scene) {
+    const atScene = mine.zone === "正門" || mine.zone === "樓上"
+    const actions: AiderAction[] = atScene ? ["arrive"] : ["go"]
+    const sole = soleSceneRunner(state) === id
+    if (!sole) actions.push("fetch")
+    actions.push("refuse")
+    return {
+      actions,
+      note: sole ? "你是現在唯一趕去現場的人。不能改去取 AED。" : "你的任務是前往現場。到達要等你走到正門。",
+    }
+  }
+  return { actions: ["go", "fetch", "refuse"], note: "求救已發出。你可以前往現場，或去取 AED，也可以這次不去。" }
+}
+
 function SceneBoard({ state }: { state: State }) {
   const rows = actors(state)
   const compressing = rows.some((item) => item.label === "正在CPR" || item.label === "正在AED+CPR")
@@ -98,6 +135,7 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
 export function SandboxAider({ state, dispatch }: { state: State; dispatch: Dispatch<Action> }) {
   const person = PEOPLE.find((item) => item.id === state.selectedId) ?? PEOPLE[0]
   const mine = actors(state).find((item) => item.id === person.id)
+  const offered = aiderActions(state, person.id)
   const prince = mine?.task.includes("2") || mine?.task.includes("王子")
   return (
     <div data-testid="role-aider">
@@ -130,22 +168,33 @@ export function SandboxAider({ state, dispatch }: { state: State; dispatch: Disp
         <p>{mine?.task ? `系統分派：${mine.task}` : "求救發出後，系統會自動分派。"}</p>
         {prince ? <p>這台在另一幢大廈 10 樓。登記沒有寫開放時間，晚上可能拿不到。公開登記沒有櫃門密碼，這裡不編一個。</p> : null}
         <MapView state={state} mode="self" selfId={person.id} />
-        <div className="stack tight">
-          <button type="button" className="primary" data-testid="go" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "going" })}>
-            我前往
-          </button>
-          <button type="button" className="secondary" data-testid="fetch" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "fetching" })}>
-            我去取 AED
-          </button>
-          <button type="button" className="secondary" data-testid="got-aed" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "got" })}>
-            我已拿到 AED
-          </button>
-          <button type="button" className="secondary" data-testid="arrive" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "arrived" })}>
-            我已到現場
-          </button>
-          <button type="button" className="quiet" data-testid="refuse" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "refused" })}>
-            這次不去
-          </button>
+        <p data-testid="aider-note">{offered.note}</p>
+        <div className="stack tight" data-testid="aider-actions">
+          {offered.actions.includes("go") ? (
+            <button type="button" className="primary" data-testid="go" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "going" })}>
+              我前往
+            </button>
+          ) : null}
+          {offered.actions.includes("fetch") ? (
+            <button type="button" className="secondary" data-testid="fetch" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "fetching" })}>
+              我去取 AED
+            </button>
+          ) : null}
+          {offered.actions.includes("got") ? (
+            <button type="button" className="secondary" data-testid="got-aed" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "got" })}>
+              我已拿到 AED
+            </button>
+          ) : null}
+          {offered.actions.includes("arrive") ? (
+            <button type="button" className="secondary" data-testid="arrive" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "arrived" })}>
+              我已到現場
+            </button>
+          ) : null}
+          {offered.actions.includes("refuse") ? (
+            <button type="button" className="quiet" data-testid="refuse" onClick={() => dispatch({ type: "lock", id: person.id, reaction: "refused" })}>
+              這次不去
+            </button>
+          ) : null}
         </div>
         {state.block ? <p data-testid="aider-block">{state.block}</p> : null}
         <p className="fine">拒絕沒有次數上限，也沒有處分。人還沒走到，不能確認拿到或到達。只按了前往，或只是位置接近，不算核實參與。</p>
