@@ -39,6 +39,7 @@ interface LabelBox {
   h: number
   key: string
   kind: "person" | "place"
+  moving: boolean
   parked?: boolean
 }
 
@@ -124,21 +125,16 @@ function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" |
 }
 
 function figureSvg(color: string, walking: boolean): string {
-  const pose = walking
-    ? "M13 11 v6 M7 31 l5-14 2 6 6-10 M6 16 l7-1 6 4"
-    : "M13 11 v8 M8 31 l5-12 5 12 M7 17 h12"
-  return `<svg class="figure ${walking ? "walk" : "stand"}" width="26" height="34" viewBox="0 0 26 34" aria-hidden="true"><circle cx="13" cy="6.5" r="3.5" fill="${color}" stroke="white" stroke-width="2"/><path d="${pose}" fill="none" stroke="white" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="${pose}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  const pose = walking ? "M14 11 L10 19 M10 19 L2 31 M10 19 L22 27 M10 16 L3 12 M10 16 L20 22" : "M13 11 V21 M13 21 L8 33 M13 21 L18 33 M13 16 H6 M13 16 H20"
+  const lean = walking ? ' style="transform:rotate(-18deg);transform-origin:13px 32px"' : ""
+  return `<svg class="figure ${walking ? "walk" : "stand"}"${lean} width="26" height="34" viewBox="0 0 26 34" aria-hidden="true"><circle cx="${walking ? 15 : 13}" cy="6.5" r="3.5" fill="${color}" stroke="white" stroke-width="2"/><path d="${pose}" fill="none" stroke="white" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="${pose}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 }
 
 function fallenSvg(): string {
   return `<svg class="figure fallen" width="34" height="18" viewBox="0 0 34 18" aria-hidden="true"><circle cx="6" cy="9" r="3.2" fill="#6b1020" stroke="white" stroke-width="2"/><path d="M10 9 h16 M20 9 l5-5 M20 9 l5 5" fill="none" stroke="white" stroke-width="5" stroke-linecap="round"/><path d="M10 9 h16 M20 9 l5-5 M20 9 l5 5" fill="none" stroke="#6b1020" stroke-width="2.4" stroke-linecap="round"/></svg>`
 }
 
-function walkingText(text: string): boolean {
-  return /前往現場|去取AED|已取到AED|正送上樓|正上樓/.test(text)
-}
-
-function attachedIcon(box: LabelBox, color: string): { html: string; size: [number, number]; anchor: [number, number] } {
+function attachedIcon(box: LabelBox, color: string, walking: boolean): { html: string; size: [number, number]; anchor: [number, number] } {
   const dx = box.x + box.w / 2 - box.ax
   const dy = box.y + box.h / 2 - box.ay
   const left = Math.min(-14, dx - box.w / 2)
@@ -154,7 +150,8 @@ function attachedIcon(box: LabelBox, color: string): { html: string; size: [numb
   const line = Math.hypot(dx, dy) > 22
     ? `<svg class="person-line" width="${width}" height="${height}"><line x1="${ax}" y1="${ay}" x2="${Math.round(ax + dx)}" y2="${Math.round(ay + dy)}" stroke="#5c5348" stroke-width="1.25"/></svg>`
     : ""
-  const html = `<div class="who" data-who="${box.key}" style="width:${width}px;height:${height}px">${line}<span class="figure-wrap" style="left:${ax - 13}px;top:${ay - 32}px">${figureSvg(color, walkingText(box.text))}</span><span class="${box.className}" style="left:${chipX}px;top:${chipY}px">${box.text}</span></div>`
+  const pose = walking ? "walk" : "stand"
+  const html = `<div class="map-person" data-who="${box.key}" data-pose="${pose}" style="width:${width}px;height:${height}px">${line}<span class="figure-wrap" style="left:${ax - 13}px;top:${ay - 32}px">${figureSvg(color, walking)}</span><span class="${box.className}" style="left:${chipX}px;top:${chipY}px">${box.text}</span></div>`
   return { html, size: [width, height], anchor: [ax, ay] }
 }
 
@@ -246,6 +243,16 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
       marker.setLatLng([from.lat, from.lon])
       moves.push({ id, marker, from, to })
     }
+    const apart = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => {
+      const dlat = (a.lat - b.lat) * 111320
+      const dlon = (a.lon - b.lon) * 103200
+      return Math.hypot(dlat, dlon) > 0.05
+    }
+    const poseOf = (id: string, lat: number, lon: number, moving: boolean) => {
+      if (!state.playing) return moving
+      const prev = shownRef.current.get(id)
+      return moving || (prev != null && apart(prev, { lat, lon }))
+    }
     const stamp = (marker: L.Marker, at: { lat: number; lon: number }) => {
       const el = marker.getElement()?.querySelector("[data-who]")
       if (!(el instanceof HTMLElement)) return
@@ -301,10 +308,11 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
       const labels: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[] = []
       for (const item of people) {
         if (!item.label) {
+          const walking = poseOf(item.id, item.lat, item.lon, item.moving)
           const marker = L.marker([item.lat, item.lon], {
             icon: L.divIcon({
               className: "map-dot",
-              html: `<span class="figure-wrap" data-who="${item.id}">${figureSvg(TONE[item.tone] ?? "#8a8175", true)}</span>`,
+              html: `<span class="figure-wrap" data-who="${item.id}" data-pose="${walking ? "walk" : "stand"}">${figureSvg(TONE[item.tone] ?? "#8a8175", walking)}</span>`,
               iconSize: [26, 34],
               iconAnchor: [13, 32],
             }),
@@ -324,6 +332,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           weight: item.alarm ? 2 : 1,
           key: item.id,
           kind: "person",
+          moving: item.moving,
         })
       }
 
@@ -341,6 +350,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
             weight: 3,
             key: `aed-${aed.id}`,
             kind: "place",
+            moving: false,
           })
         }
       }
@@ -357,6 +367,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           weight: 4,
           key: "patient",
           kind: "place",
+          moving: false,
         })
       } else if (mode === "pick" || !patient) {
         labels.push({
@@ -369,6 +380,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           weight: 4,
           key: "building",
           kind: "place",
+          moving: false,
         })
       }
 
@@ -402,7 +414,8 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           color: "#0c6e72",
           weight: 2,
           key: "crew",
-          kind: "place",
+          kind: "person",
+          moving: crew.moving,
         })
       }
       if (mode === "coord") {
@@ -416,6 +429,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           weight: 2,
           key: "fire",
           kind: "place",
+          moving: false,
         })
         L.marker([HOSPITAL.lat, HOSPITAL.lon], {
           icon: L.divIcon({ className: "map-dot", html: `<span class="chip gray">醫院</span>`, iconSize: [52, 28], iconAnchor: [26, 14] }),
@@ -428,7 +442,7 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
       const boxes = placeLabels(map, labels)
       for (const box of boxes) {
         if (box.kind === "person") {
-          const icon = attachedIcon(box, box.color)
+          const icon = attachedIcon(box, box.color, poseOf(box.key, box.lat, box.lon, box.moving))
           const marker = L.marker([box.lat, box.lon], {
             icon: L.divIcon({ className: "map-dot", html: icon.html, iconSize: icon.size, iconAnchor: icon.anchor }),
             keyboard: false,

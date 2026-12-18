@@ -115,6 +115,7 @@ export interface DrillInput {
   minElapsed: number
   locks: Record<string, Lock>
   tasks: Record<string, TaskLock>
+  atSec?: number
 }
 
 export interface Actor {
@@ -130,6 +131,7 @@ export interface Actor {
   task: string
   alarm: boolean
   trail: Spot[] | null
+  moving: boolean
 }
 
 export interface AedVisual {
@@ -147,6 +149,7 @@ export interface CrewVisual {
   lon: number
   label: string
   zone: Zone
+  moving: boolean
 }
 
 export interface DrillEvent {
@@ -179,6 +182,7 @@ export function tailOf(id: string): string {
 }
 
 export function elapsedSec(state: DrillInput): number | null {
+  if (state.atSec != null) return state.atSec
   if (!state.scripted || state.collapseTick == null || state.tick < state.collapseTick) return null
   return Math.max(state.minElapsed, (state.tick - state.collapseTick) * TICK_SEC)
 }
@@ -281,8 +285,13 @@ function floorSpot(id: string): Spot {
   let salt = 0
   for (const char of id) salt += char.charCodeAt(0)
   const angle = salt * 0.9
-  const reach = 0.00022
-  return { lat: STAIR_SPOT.lat + Math.sin(angle) * reach, lon: STAIR_SPOT.lon + Math.cos(angle) * reach }
+  const reach = 0.00009
+  return { lat: BUILDING.lat + Math.sin(angle) * reach, lon: BUILDING.lon + Math.cos(angle) * reach }
+}
+
+function isMoving(a: { lat: number; lon: number }, b: { lat: number; lon: number } | undefined): boolean {
+  if (!b) return false
+  return haversine(a, b) > 0.05
 }
 
 function walkTo(from: Spot, to: Spot): number {
@@ -369,6 +378,7 @@ function actor(state: DrillInput, id: string, motion: Motion): Actor {
     task: motion.task,
     alarm: elapsed != null && elapsed >= CALL && HIGH_ALARM.includes(id),
     trail: motion.trail,
+    moving: false,
   }
 }
 
@@ -495,7 +505,7 @@ function withOneCompressor(state: DrillInput, list: Actor[]): Actor[] {
   return list.map((item) => (item.id === chosen ? { ...item, label, tone: "green" } : item))
 }
 
-export function actors(state: DrillInput): Actor[] {
+function roster(state: DrillInput): Actor[] {
   const elapsed = elapsedSec(state)
   const list = PEOPLE.map((person) => {
     if (elapsed == null) return plain(state, person.id, "", "gray", "街上")
@@ -529,6 +539,17 @@ export function actors(state: DrillInput): Actor[] {
     return plain(state, person.id, "", "gray", "街上")
   })
   return withOneCompressor(state, list)
+}
+
+export function actors(state: DrillInput): Actor[] {
+  const list = roster(state)
+  const elapsed = elapsedSec(state)
+  const soon = new Map(roster(elapsed == null ? state : { ...state, atSec: elapsed + 1 }).map((item) => [item.id, item]))
+  const paced = new Map(roster({ ...state, tick: state.tick + 1, atSec: elapsed ?? undefined }).map((item) => [item.id, item]))
+  return list.map((item) => ({
+    ...item,
+    moving: isMoving(item, soon.get(item.id)) || isMoving(item, paced.get(item.id)),
+  }))
 }
 
 function decided(state: DrillInput, id: string, elapsed: number, label: string, tone: Tone): Actor {
@@ -590,7 +611,7 @@ export function aedVisuals(state: DrillInput): AedVisual[] {
   })
 }
 
-export function crewVisual(state: DrillInput): CrewVisual | null {
+function crewSpot(state: DrillInput): Omit<CrewVisual, "moving"> | null {
   const elapsed = elapsedSec(state)
   if (elapsed == null || elapsed < CALL) return null
   if (elapsed < MARK.crewDepart) {
@@ -603,6 +624,14 @@ export function crewVisual(state: DrillInput): CrewVisual | null {
   }
   if (elapsed < MARK.crewFloor) return { ...DOOR, label: "救護人員", zone: "正門" }
   return { ...STAIR_SPOT, label: "救護人員", zone: "樓上" }
+}
+
+export function crewVisual(state: DrillInput): CrewVisual | null {
+  const here = crewSpot(state)
+  if (!here) return null
+  const elapsed = elapsedSec(state)
+  const next = elapsed == null ? null : crewSpot({ ...state, atSec: elapsed + 1 })
+  return { ...here, moving: isMoving(here, next ?? undefined) }
 }
 
 export function patientVisual(state: DrillInput): Spot | null {
