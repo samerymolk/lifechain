@@ -73,7 +73,7 @@ export function Locate({ state, dispatch }: { state: State; dispatch: Dispatch<A
       </button>
       <p className="fine">最近約 10 位會在同一秒收到，不是等一個人回覆才找下一個。示範時間約 {DEMO_CLOCK}。</p>
       <MapView state={state} mode="pick" />
-      <Assume>街頭也可以由路人發起。真實第一個試點尚未決定。</Assume>
+      <Assume>冷啟動方向：先在有固定 AED、有管理員的地方試，例如大型屋苑、商場或寫字樓，再加上附近已受訓的人。具體哪一處真實試點仍未選定。觀塘工廈 8 樓只是示範情景。</Assume>
       <Disclaimer />
     </div>
   )
@@ -107,7 +107,7 @@ export function WatchScreen({ state, dispatch }: { state: State; dispatch: Dispa
       <p className="fine">若眼前已經有人倒下，不要等系統確認，直接打 999。</p>
       <PlaceList state={state} dispatch={dispatch} />
       <MapView state={state} mode="pick" />
-      <Assume>第一版是否包含手錶，尚未決定。這裡先把兩條路都做出來。</Assume>
+      <Assume>手錶可以並行準備，但不作為第一個入口。手錶信號維持待確認，不當成已確認的心臟驟停。</Assume>
       <Disclaimer />
     </div>
   )
