@@ -26,7 +26,6 @@ import {
   elapsedSec,
   phaseLine,
   fetchLeaveBlock,
-  sceneArrivals,
   soleSceneRunner,
   tickForBeat,
 } from "./drill.ts"
@@ -220,24 +219,13 @@ function realize(state: State): State {
       }
     }
   }
-  const verified = { ...state.verified }
-  if (elapsed != null) {
-    for (const row of sceneArrivals(state)) {
-      if (row.at <= elapsed) verified[row.id] = true
-    }
-  }
-  if (won?.carrier) verified[won.carrier] = true
   return {
     ...state,
     alarm: elapsed != null && elapsed >= MARK.call ? "full" : state.alarm === "soft" ? "soft" : "none",
-    called999: state.called999 || (elapsed != null && elapsed >= MARK.call),
-    cpr: state.cpr || (elapsed != null && elapsed >= MARK.cpr),
-    aedHere: state.aedHere || Boolean(won),
     usedAedId: won?.id ?? state.usedAedId,
     responses: { ...state.responses, ...responseMap(state) },
-    batchIds: elapsed != null && elapsed >= MARK.call ? notifiedAt(elapsed) : state.batchIds,
+    batchIds: elapsed != null && elapsed >= MARK.call ? notifiedAt(elapsed, state) : state.batchIds,
     batchTick: elapsed != null && elapsed >= MARK.call ? (state.collapseTick ?? 0) : state.batchTick,
-    verified,
     seen: [...seen],
     log,
   }
@@ -866,10 +854,10 @@ function scriptedNext(state: State): NextStep {
   }
   if (state.sender === "self") {
     return {
-      title: "等現場的人幫忙",
-      detail: "你已經倒下，不用自己打 999，也不用自己按壓。這一頁不會撥號。分派在求救時自動完成。",
-      primary: elapsed != null && elapsed >= MARK.call ? step("下一變化", [{ type: "to-beat" }]) : step("發出求救", [{ type: "send" }], "send-signal"),
-      secondary: elapsed != null && elapsed >= MARK.call ? undefined : step("下一變化", [{ type: "to-beat" }]),
+      title: "你仍然清醒，請打 999",
+      detail: "你還沒有倒下。這一頁不請你做心肺復甦，也不列出誰會來。這一頁不會撥號。",
+      primary: state.called999 ? step("下一變化", [{ type: "to-beat" }]) : step("我已打 999", [{ type: "toggle", key: "called999" }], "called-999"),
+      secondary: step("下一變化", [{ type: "to-beat" }]),
     }
   }
   if (elapsed == null || elapsed < MARK.call) {

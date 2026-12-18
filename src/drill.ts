@@ -622,16 +622,19 @@ export function aedVisuals(state: DrillInput): AedVisual[] {
       const taken = pickedUp(state, aedId, elapsed)
       if (won?.id === aed.id) {
         phase = "taken"
-        note = "已取走，並已用於施救"
+        note = "已送到樓層。是否使用要等現場確認"
       } else if (taken) {
         phase = "taken"
         note = "已取走"
       } else if (won) {
         phase = "stopped"
         note = "另一台已送到，這台停止"
+      } else if (carrierRows(state).length === 0) {
+        phase = "live"
+        note = "沒有人正在送。正在請人去取"
       } else if (carrierRows(state).every((row) => row.id !== aedId)) {
         phase = "stopped"
-        note = "取這台的人已停下，另外兩台繼續"
+        note = "取這台的人已停下，另外的繼續"
       }
     }
     if (aed.id === "prince") note = `${note}。另一幢大廈 10 樓，登記沒寫開放時間，晚上可能拿不到。公開登記沒有櫃門密碼。`
@@ -715,13 +718,109 @@ export function sceneArrivals(state: DrillInput): { id: string; at: number }[] {
 
 const ENTRY_SEC = FLOOR_PARTS.find((part) => part.id === "door")?.sec ?? 45
 
-export function entryStatus(state: DrillInput): string {
+export interface DoorRow {
+  id: string
+  who: string
+  role: string
+  when: string
+}
+
+export interface DoorBoard {
+  status: string
+  rows: DoorRow[]
+  meeting: string
+  crewUpstairs: boolean
+}
+
+const DOOR_MEETING = "有沒有人在正門接他們：未確認。正門還沒有管理員。可請另一位路人下樓迎接。這不是已經安排。"
+
+function aedTaskId(task: string): "fs" | "prince" | "mtr" | null {
+  if (task.includes("1")) return "fs"
+  if (task.includes("2")) return "prince"
+  if (task.includes("3")) return "mtr"
+  return null
+}
+
+function doorPhase(elapsed: number, doorAt: number, zone: Zone, label: string): string {
+  if (zone === "樓上" && (label === "正上樓" || label === "正送上樓")) return "正上樓（假設）"
+  if (zone === "樓上") return "已到 8 樓"
+  if (zone === "正門") {
+    if (elapsed < doorAt + TICK_SEC) return "已到正門"
+    if (elapsed < doorAt + ENTRY_SEC) return "進入大廈（假設，晚上可能要保安開門）"
+    return "正上樓（假設）"
+  }
+  return "尚未到正門"
+}
+
+function eta(elapsed: number, doorAt: number, phase: string): string {
+  if (phase !== "尚未到正門") return phase
+  const left = Math.max(1, Math.ceil((doorAt - elapsed) / 60))
+  return `尚未到正門，大約還要 ${left} 分鐘`
+}
+
+export function doorBoard(state: DrillInput): DoorBoard {
   const elapsed = elapsedSec(state)
-  if (elapsed == null || elapsed < MARK.lamDoor) return "尚未到正門"
-  if (elapsed < MARK.lamDoor + TICK_SEC) return "已到正門"
-  if (elapsed < MARK.lamDoor + ENTRY_SEC) return "進入大廈（假設，晚上可能要保安開門）"
-  if (elapsed < MARK.lamFloor) return "正上樓（假設）"
-  return "已到 8 樓"
+  if (elapsed == null || elapsed < CALL) {
+    return { status: "尚未到正門", rows: [], meeting: DOOR_MEETING, crewUpstairs: false }
+  }
+  const rows: DoorRow[] = []
+  const reached: { doorAt: number; phase: string }[] = []
+  for (const person of actors(state)) {
+    if (person.id === "ban" || person.id === "sui" || person.id === "loi") continue
+    if (person.label === "這次不去" || person.label === "叫停" || person.label === "不用再送" || person.label === "接受後未到") continue
+    const aedId = aedTaskId(person.task)
+    const scene = person.task === "前往現場" && ["前往現場", "在正門", "正上樓", "協助"].includes(person.label)
+    const fetching = Boolean(aedId) && person.label !== "未決定"
+    if (!scene && !fetching) continue
+    const plan = scene ? sceneSchedule(state, person.id) : fetchSchedule(state, person.id, aedId ?? "fs")
+    const phase = doorPhase(elapsed, plan.doorAt, person.zone, person.label)
+    rows.push({
+      id: person.id,
+      who: tailOf(person.id),
+      role: scene ? "前往現場" : `${aedId === "fs" ? "1" : aedId === "prince" ? "2" : "3"} 號 AED`,
+      when: eta(elapsed, plan.doorAt, phase),
+    })
+    if (phase !== "尚未到正門") reached.push({ doorAt: plan.doorAt, phase })
+  }
+  const crew = crewVisual(state)
+  if (crew) {
+    const phase = doorPhase(elapsed, MARK.crewDoor, crew.zone, crew.zone === "樓上" ? "救護人員" : crew.label)
+    rows.push({ id: "crew", who: "救護估計", role: "救護車", when: eta(elapsed, MARK.crewDoor, phase) })
+    if (phase !== "尚未到正門") reached.push({ doorAt: MARK.crewDoor, phase })
+  }
+  reached.sort((a, b) => a.doorAt - b.doorAt)
+  const crewUpstairs = Boolean(crew && crew.zone === "樓上" && elapsed >= MARK.crewFloor)
+  return { status: reached[0]?.phase ?? "尚未到正門", rows, meeting: DOOR_MEETING, crewUpstairs }
+}
+
+export function entryStatus(state: DrillInput): string {
+  return doorBoard(state).status
+}
+
+export function confirmablePeople(state: DrillInput): { id: string; kind: "scene" | "aed" }[] {
+  const rows: { id: string; kind: "scene" | "aed" }[] = []
+  for (const person of actors(state)) {
+    if (person.id === "ban" || person.id === "sui" || person.id === "loi") continue
+    if (person.zone !== "正門" && person.zone !== "樓上") continue
+    if (person.task === "前往現場" && ["在正門", "正上樓", "協助"].includes(person.label)) rows.push({ id: person.id, kind: "scene" })
+    if (person.task.startsWith("去取") && ["在正門交接", "正送上樓", "正在使用AED"].includes(person.label)) rows.push({ id: person.id, kind: "aed" })
+  }
+  return rows
+}
+
+export function coverageGap(state: DrillInput): { scene: boolean; aeds: ("fs" | "prince" | "mtr")[] } {
+  const elapsed = elapsedSec(state)
+  if (elapsed == null || elapsed < CALL) return { scene: false, aeds: [] }
+  const people = actors(state)
+  const sceneOpen = !people.some((person) => person.task === "前往現場" && ["前往現場", "在正門", "正上樓", "協助"].includes(person.label))
+  const sceneRefused = ["lam", "chi", "mei"].some((id) => state.locks[id]?.reaction === "refused")
+  const scene = sceneOpen && (elapsed >= ACCEPT || sceneRefused)
+  if (delivery(state, elapsed)) return { scene, aeds: [] }
+  const covered = new Set(carrierRows(state).map((row) => row.id))
+  const aeds = (["fs", "prince", "mtr"] as const).filter((id) => !covered.has(id))
+  const aedRefused = ["ching", "wai", "bok"].some((id) => state.locks[id]?.reaction === "refused")
+  if (elapsed < ACCEPT && !aedRefused) return { scene, aeds: [] }
+  return { scene, aeds }
 }
 
 export function sceneStatus(state: DrillInput): { title: string; coming: string; aed: string; crew: string } {
@@ -743,18 +842,24 @@ export function sceneStatus(state: DrillInput): { title: string; coming: string;
   const arrived = arrivals.find((row) => row.at <= elapsed)
   const next = arrivals.find((row) => row.at > elapsed)
   const coming = arrived
-    ? "已有人到達患者身旁。約數含假設的上樓時間。"
+    ? "有人已到患者所在的樓層。是否在患者身旁，尚未確認。約數含假設的上樓時間。"
     : next
-      ? `有人正來，大約還要 ${Math.max(0, Math.ceil((next.at - elapsed) / 60))} 分鐘。約數含假設的上樓時間。`
-      : "目前沒有人正在趕去患者身旁。"
-  const soonest = carrierRows(state).sort((a, b) => a.at - b.at)[0]
-  const aedMin = soonest ? Math.max(0, Math.ceil((soonest.at - elapsed) / 60)) : 0
+      ? `有人正來，大約還要 ${Math.max(1, Math.ceil((next.at - elapsed) / 60))} 分鐘。約數含假設的上樓時間。`
+      : "目前沒有人正在趕去患者身旁。正在請尚未決定的人考慮前往。"
+  const carriers = carrierRows(state).sort((a, b) => a.at - b.at)
+  const soonest = carriers[0]
+  const aedMin = soonest ? Math.max(1, Math.ceil((soonest.at - elapsed) / 60)) : 0
   const code = won ? (AED_CODE[won.id] ?? "") : ""
-  const crewMin = Math.max(0, Math.ceil((MARK.crewFloor - elapsed) / 60))
+  const crewMin = Math.max(1, Math.ceil((MARK.crewFloor - elapsed) / 60))
+  const aed = won
+    ? `${code} 號已送到樓層。是否用於施救，要等現場確認。另外兩台已停止。`
+    : soonest
+      ? `有人正在送 AED，最快大約還要 ${aedMin} 分鐘。三台同時響應，直到一台送到並確認使用。`
+      : "沒有人正在送 AED。正在請尚未決定的人去取。"
   return {
     title,
     coming,
-    aed: won ? `${code} 號已送到並開始用於施救。另外兩台已停止。` : `AED 仍在送來，最快大約還要 ${aedMin} 分鐘。三台同時響應。`,
+    aed,
     crew: elapsed >= MARK.crewFloor ? "救護人員的估計已到患者身旁。這是估計，不是調度。" : `救護人員估計大約還要 ${crewMin} 分鐘。這是估計，不是調度。`,
   }
 }
@@ -805,13 +910,13 @@ export function drillEvents(state: DrillInput): DrillEvent[] {
     })
   }
   const arrived = sceneArrivals(state)[0]
-  if (arrived) events.push({ id: "arrive", at: arrived.at, text: "有人到達患者身旁。現場確認參與。只靠位置接近不算。" })
+  if (arrived) events.push({ id: "arrive", at: arrived.at, text: "有人走到患者所在的樓層。尚未由現場確認。只靠時間不算到達，也沒有徽章。" })
   const won = carrierRows(state).sort((a, b) => a.at - b.at)[0]
   if (won) {
     events.push({
       id: "aed",
       at: won.at,
-      text: `${AED_CODE[won.id]} 號 AED 送到並開始用於施救。現場仍只有一個人按壓。另外兩台停止，取機的人改為不用再送。`,
+      text: `${AED_CODE[won.id]} 號 AED 送到樓層。尚未由現場確認。現場仍只有一個人按壓。另外兩台停止。`,
     })
   }
   return events.sort((a, b) => a.at - b.at)
@@ -856,8 +961,10 @@ export function alertOrder(ids: readonly string[]): string[] {
 export const NOTIFIED = alertOrder(NEAREST)
 export const HIGH_ALARM = NOTIFIED.slice(0, 3)
 
-export function notifiedAt(elapsed: number | null): string[] {
-  if (elapsed != null && elapsed >= MARK.noshow) return [...NOTIFIED, ...WIDER_NOTIFY]
+export function notifiedAt(elapsed: number | null, state?: DrillInput): string[] {
+  const gap = state ? coverageGap(state) : { scene: false, aeds: [] as string[] }
+  const open = gap.scene || gap.aeds.length > 0
+  if (elapsed != null && (elapsed >= MARK.noshow || open)) return [...NOTIFIED, ...WIDER_NOTIFY]
   return [...NOTIFIED]
 }
 

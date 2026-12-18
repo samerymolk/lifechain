@@ -10,6 +10,9 @@ import {
   WIDER_NOTIFY,
   notifiedAt,
   drillRows,
+  confirmablePeople,
+  coverageGap,
+  doorBoard,
   elapsedSec,
   entryStatus,
   responsibilities,
@@ -20,6 +23,7 @@ import {
 import { formatSpan } from "./geo.ts"
 import { type Action, type State, displayClock } from "./model.ts"
 import { Disclaimer, PlaceLinks, Who } from "./bits.tsx"
+import { SOP_SOURCE, SOP_STEPS, SOP_URL, sopSnapshot } from "./sop.ts"
 import { MapView } from "./MapView.tsx"
 
 const AIDERS = ["lam", "ching", "wai", "bok", "chi", "chun", "hang", "yu", "jit"]
@@ -49,7 +53,7 @@ function aiderActions(state: State, id: string): { actions: AiderAction[]; note:
     return { actions: ["refuse"], note: "你正在按壓。同一時間只有一個人按壓，不能改去取 AED。" }
   }
   const stopped = mine.label === "不用再送" || mine.label === "叫停" || mine.label === "這次不去" || mine.label === "沒回應" || mine.label === ""
-  if (stopped) return { actions: ["go", "fetch", "refuse"], note: "你可以前往現場，或去取 AED，也可以這次不去。" }
+  if (stopped) return { actions: ["go", "fetch", "refuse"], note: askNote(state, id, "你可以前往現場，或去取 AED，也可以這次不去。") }
   const fetching = mine.task.startsWith("去取")
   const carrying = mine.label === "已取到AED" || mine.label === "在正門交接" || mine.label === "正送上樓" || mine.label === "正在使用AED"
   if (fetching) {
@@ -70,7 +74,101 @@ function aiderActions(state: State, id: string): { actions: AiderAction[]; note:
       note: sole ? "你是現在唯一趕去現場的人。不能改去取 AED。" : "你的任務是前往現場。到達要等你走到正門。",
     }
   }
-  return { actions: ["go", "fetch", "refuse"], note: "求救已發出。你可以前往現場，或去取 AED，也可以這次不去。" }
+  return { actions: ["go", "fetch", "refuse"], note: askNote(state, id, "求救已發出。你可以前往現場，或去取 AED，也可以這次不去。") }
+}
+
+function askNote(state: State, id: string, base: string): string {
+  const gap = coverageGap(state)
+  const mine = actors(state).find((item) => item.id === id)
+  if (!mine) return base
+  if (mine.label === "正在CPR" || mine.label === "正在AED+CPR") return base
+  const free = ["未決定", "沒回應", "外圈已通知", "", "這次不去"].includes(mine.label)
+  if (!free) return base
+  if (gap.scene) return "前往現場目前沒有人。你可以前往，也可以不去。不去沒有處分，也沒有次數上限。"
+  if (gap.aeds.length > 0 && soleSceneRunner(state) !== id) return "有 AED 沒有人去取。你可以去取，也可以不去。不去沒有處分，也沒有次數上限。"
+  return base
+}
+
+function Confirmations({ state, dispatch }: { state: State; dispatch: Dispatch<Action> }) {
+  const people = confirmablePeople(state)
+  const arrivals = people.filter((person) => person.kind === "scene")
+  const aeds = people.filter((person) => person.kind === "aed")
+  return (
+    <div data-testid="confirmations">
+      <h3>由現場確認</h3>
+      <p className="fine">只列出已經到了門口或樓上的人。不顯示位置和電話末三碼。未確認之前沒有徽章。</p>
+      {arrivals.length === 0 && aeds.length === 0 ? <p>未確認。還沒有人到了門口或樓上。</p> : null}
+      {arrivals.map((person, index) => (
+        <button
+          key={person.id}
+          type="button"
+          data-testid={`confirm-arrival-${person.id}`}
+          disabled={Boolean(state.verified[person.id])}
+          onClick={() => dispatch({ type: "verify", id: person.id })}
+        >
+          {state.verified[person.id] ? "已確認到達患者身旁" : `確認第 ${index + 1} 位到達患者身旁`}
+        </button>
+      ))}
+      {aeds.map((person, index) => (
+        <button
+          key={person.id}
+          type="button"
+          className="secondary"
+          data-testid={`confirm-aed-${person.id}`}
+          disabled={Boolean(state.verified[person.id])}
+          onClick={() => dispatch({ type: "verify", id: person.id })}
+        >
+          {state.verified[person.id] ? "已確認 AED 送到" : `確認第 ${index + 1} 台 AED 已送到`}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function DoorPanel({ state, dispatch }: { state: State; dispatch: Dispatch<Action> }) {
+  const board = doorBoard(state)
+  const gap = coverageGap(state)
+  const snap = sopSnapshot(state, state)
+  return (
+    <>
+      <p data-testid="entry-status">正門：{board.status}</p>
+      <p className="fine" data-testid="entry-assumption">
+        地面大堂的管理處或保安可以幫忙開門。這是假設，不是已經安排。房號未核實，沒有聯絡這幢大廈。進入的 45 秒也是假設，晚上可能要保安開門。
+      </p>
+      {board.rows.length > 0 ? (
+        <ul className="rescue-list" data-testid="door-list">
+          {board.rows.map((row) => (
+            <li key={row.id}>
+              {row.role} {row.who}：{row.when}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p data-testid="door-meeting">{board.meeting}</p>
+      {gap.scene ? (
+        <p data-testid="scene-gap">前往現場目前沒有人負責。已請尚未決定的人考慮，並擴大通知。拒絕沒有處分，也沒有次數上限。</p>
+      ) : null}
+      {gap.aeds.length > 0 ? (
+        <p data-testid="aed-gap">沒有人正在送 AED。正在請尚未決定的人去取，並擴大通知。拒絕沒有處分，也沒有次數上限。</p>
+      ) : null}
+      {board.crewUpstairs ? (
+        <section data-testid="handover-summary">
+          <h3>交接摘要</h3>
+          <p>救護人員的估計已到 8 樓。這是估計，不是調度。系統不調派救護車，也不代替 999。</p>
+          <ul>
+            <li>999：{state.called999 ? "現場已記下" : "未確認"}</li>
+            <li>心肺復甦：{state.cpr ? "現場已記下" : "未確認"}</li>
+            <li>AED：{state.aedHere ? "現場已確認送到" : "未確認"}</li>
+            <li>到達患者身旁：{snap.confirmedArrival ? "現場已確認" : "未確認"}</li>
+            <li>送院：由救護人員護送。只是估計。</li>
+          </ul>
+          <button type="button" className="secondary" data-testid="open-handover" onClick={() => dispatch({ type: "role", role: "handover" })}>
+            打開交給救護
+          </button>
+        </section>
+      ) : null}
+    </>
+  )
 }
 
 function SceneBoard({ state }: { state: State }) {
@@ -85,13 +183,47 @@ function SceneBoard({ state }: { state: State }) {
       <ul className="place-links">
         <li>{compressing ? "有一個人正在按壓。" : "還沒有人按壓。"}</li>
         <li>{coming ? "有人正趕去，或已在旁邊幫忙。" : "目前沒有人趕去現場。"}</li>
-        <li>{fetching ? "有人正在取或送 AED。" : "目前沒有人在送 AED。"}</li>
+        <li>
+          {fetching
+            ? "有人正在取或送 AED。"
+            : coverageGap(state).aeds.length > 0
+              ? "沒有人正在送 AED。正在請尚未決定的人去取。"
+              : "目前沒有人在送 AED。"}
+        </li>
         {aedVisuals(state).map((aed) => (
           <li key={aed.id}>
             {aed.code}號：{aed.phase === "taken" ? "已取走" : aed.phase === "live" ? "正在響應" : aed.phase === "stopped" ? "已停止" : "尚未響應"}
           </li>
         ))}
       </ul>
+    </section>
+  )
+}
+
+export function SopStrip({ state, party }: { state: State; party: "scene" | "aider" | "coord" | "self" }) {
+  const snap = sopSnapshot(state, state)
+  return (
+    <section data-testid={`sop-${party}`}>
+      <p className="kicker">
+        <a href={SOP_URL} target="_blank" rel="noopener noreferrer">
+          {SOP_SOURCE}
+        </a>
+      </p>
+      <ol className="rescue-list" data-testid="sop-steps">
+        {SOP_STEPS.map((item) => (
+          <li key={item.n}>
+            <strong>
+              {item.n === snap.stage ? "現在 · " : item.n < snap.stage ? "已確認 · " : ""}
+              {item.n}. {item.title}
+            </strong>
+          </li>
+        ))}
+      </ol>
+      <p data-testid="sop-stage">
+        現在：{snap.stage}. {snap.title}
+      </p>
+      <p data-testid="sop-next">{snap.next[party]}</p>
+      <p className="fine">階段只在有人確認之後才前進，不因預定時間到了就前進。不代替 999，不調度救護車，沒有接入消防處。</p>
     </section>
   )
 }
@@ -103,7 +235,8 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
     <div data-testid="role-scene">
       <Who>{self ? "你正在看：需要幫助的人" : "你正在看：現場求救者"}</Who>
       <p className="kicker">示範情景，並非真實事件</p>
-      <h2>{status.title}</h2>
+      <SopStrip state={state} party={self ? "self" : "scene"} />
+      <p className="fine">沙盤畫面：{status.title}。這是模擬人物的動作，搶救鏈要等有人確認才前進。</p>
       <p>
         {BUILDING.name}，{BUILDING.address}，{BUILDING.floor}。{self ? "你是患者本人。" : "你是現場的路人。"}
       </p>
@@ -114,12 +247,16 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
         <p data-testid="scene-aed">{status.aed}</p>
         <p data-testid="scene-crew">{status.crew}</p>
       </div>
-      <SceneBoard state={state} />
+      <p data-testid="entry-status">正門：{entryStatus(state)}</p>
+      {!self ? <SceneBoard state={state} /> : <p>你仍然清醒。這一頁不列出誰會來，也不請你做心肺復甦。</p>}
       {self ? (
         <section className="cpr" data-testid="patient-self">
-          <h2>你不用自己做這些</h2>
-          <p>你已經倒下。打 999 和胸外按壓由現場的人做。這一頁不會叫你自己打 999，也不會叫你自己按壓，也不會撥號。</p>
+          <h2>你仍然清醒，正在自己求助</h2>
+          <p>你還沒有倒下，所以可以自己打電話。請打 999。這一頁不會替你按壓，也不列出急救員的名字。</p>
           <p>救護車仍由消防處經 999 調派。系統不調派救護車。</p>
+          <button type="button" data-testid="called-999" aria-pressed={state.called999} onClick={() => dispatch({ type: "toggle", key: "called999" })}>
+            {state.called999 ? "已記下：打了 999" : "我已打 999"}
+          </button>
         </section>
       ) : (
         <section className="cpr">
@@ -138,6 +275,7 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
               {state.cpr ? "已記下：開始按壓" : "已開始按壓"}
             </button>
           </div>
+          <Confirmations state={state} dispatch={dispatch} />
         </section>
       )}
       <h3>真實地點</h3>
@@ -155,6 +293,8 @@ export function SandboxAider({ state, dispatch }: { state: State; dispatch: Disp
   return (
     <div data-testid="role-aider">
       <Who>你正在看：附近急救員</Who>
+      <SopStrip state={state} party="aider" />
+      <p data-testid="entry-status">正門：{entryStatus(state)}</p>
       <p className="kicker">示範身份</p>
       <h2>
         {person.name}
@@ -238,6 +378,7 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
   return (
     <div data-testid="role-coord">
       <Who>你正在看：醫療系統總覽</Who>
+      <SopStrip state={state} party="coord" />
       <h2>整場沙盤</h2>
       <p className="note">
         這不代表消防處或醫院已經接入。系統不調派救護車，也不代替 999。分派在求救時已經自動完成，這裡可以改派或叫停，像看一場在線協調，但不用等開會才派人。
@@ -247,10 +388,7 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
       <p className="fine map-credit">
         底圖 © OpenStreetMap 貢獻者。人物只顯示模擬電話末三碼。步行和行車秒數來自 2026-12-17 的 FOSSGIS 公開路由。箭頭是任務方向。畫面每 15 秒跳一步。
       </p>
-      <p data-testid="entry-status">正門：{entryStatus(state)}</p>
-      <p className="fine" data-testid="entry-assumption">
-        地面大堂的管理處或保安可以幫忙開門。這是假設，不是已經安排。房號未核實，沒有聯絡這幢大廈。進入的 45 秒也是假設，晚上可能要保安開門。
-      </p>
+      <DoorPanel state={state} dispatch={dispatch} />
       <ul className="legend">
         <li><i className="swatch orange" />前往現場</li>
         <li><i className="swatch blue" />去取 AED</li>
@@ -274,7 +412,7 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
       <h3>這次通知的人</h3>
       <NoShowNote state={state} />
       <ul className="rescue-list" data-testid="reaction-list">
-        {notifiedAt(elapsedSec(state))
+        {notifiedAt(elapsedSec(state), state)
           .map((id) => rows.find((item) => item.id === id))
           .filter((item) => item != null)
           .map((item) => (
@@ -340,7 +478,7 @@ function NoShowNote({ state }: { state: State }) {
     <>
       <p data-testid="notified-count">
         {widened
-          ? `接受後未到，已立刻改派並擴大通知，現在 ${notifiedAt(elapsed).length} 人。高度警報仍是 ${HIGH_ALARM.length} 人。`
+          ? `接受後未到，已立刻改派並擴大通知，現在 ${notifiedAt(elapsed, state).length} 人。高度警報仍是 ${HIGH_ALARM.length} 人。`
           : `通知 ${NOTIFIED.length} 人。高度警報 ${HIGH_ALARM.length} 人。反覆接受後未到的人不佔這 ${HIGH_ALARM.length} 個名額。`}
       </p>
       <p data-testid="no-show-note">
