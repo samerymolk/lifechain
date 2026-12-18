@@ -198,7 +198,7 @@ function responseMap(state: State): Record<string, ResponseKind> {
       item.task.startsWith("去取")
     ) {
       responses[item.id] = "fetching"
-    } else if (item.label === "前往現場" || item.label === "在正門" || item.label === "協助" || item.label === "正在CPR" || item.label === "正在AED+CPR") {
+    } else if (item.label === "前往現場" || item.label === "在正門" || item.label === "正上樓" || item.label === "協助" || item.label === "正在CPR" || item.label === "正在AED+CPR") {
       responses[item.id] = "going"
     }
   }

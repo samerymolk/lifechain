@@ -395,7 +395,20 @@ function runner(state: DrillInput, id: string, elapsed: number): Motion {
     return { spot: floorSpot(id), zone: "樓上", label: "協助", tone: "green", arrow: null, task: "前往現場", trail: null }
   }
   if (now >= plan.doorAt) {
-    return { spot: DOOR, zone: "正門", label: "在正門", tone: "orange", arrow: null, task: "前往現場", trail: null }
+    const climbAt = plan.doorAt + Math.min(45, Math.max(0, plan.floorAt - plan.doorAt))
+    if (now < climbAt) {
+      return { spot: DOOR, zone: "正門", label: "在正門", tone: "orange", arrow: null, task: "前往現場", trail: null }
+    }
+    const t = (now - climbAt) / Math.max(1, plan.floorAt - climbAt)
+    return {
+      spot: mix(DOOR, floorSpot(id), t),
+      zone: "樓上",
+      label: "正上樓",
+      tone: "orange",
+      arrow: floorSpot(id),
+      task: "前往現場",
+      trail: null,
+    }
   }
   return {
     spot: mix(home, DOOR, (now - plan.start) / Math.max(1, plan.doorAt - plan.start)),
@@ -473,10 +486,11 @@ function withOneCompressor(state: DrillInput, list: Actor[]): Actor[] {
   const ban = list.find((item) => item.id === "ban")
   let chosen: string | null = ban && stopped(state, "ban", elapsed) == null ? "ban" : null
   if (!chosen) {
-    const helper = list.find((item) => item.zone === "樓上" && item.id !== "ban" && (item.label === "協助" || item.task === "前往現場"))
+    const helper = list.find((item) => item.id !== "ban" && item.zone === "樓上" && item.label === "協助")
     chosen = helper?.id ?? null
   }
-  if (!chosen) return list
+  const person = chosen ? list.find((item) => item.id === chosen) : undefined
+  if (!person || person.zone !== "樓上") return list
   const label = delivery(state, elapsed) ? "正在AED+CPR" : "正在CPR"
   return list.map((item) => (item.id === chosen ? { ...item, label, tone: "green" } : item))
 }
@@ -734,7 +748,7 @@ export function soleSceneRunner(state: DrillInput): string | null {
     .filter((item) => {
       if (item.id === "ban") return false
       if (item.label === "正在CPR" || item.label === "正在AED+CPR") return true
-      return item.task === "前往現場" && (item.label === "前往現場" || item.label === "在正門")
+      return item.task === "前往現場" && (item.label === "前往現場" || item.label === "在正門" || item.label === "正上樓")
     })
     .map((item) => item.id)
   return ids.length === 1 ? ids[0] : null

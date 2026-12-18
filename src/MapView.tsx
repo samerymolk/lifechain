@@ -37,6 +37,8 @@ interface LabelBox {
   y: number
   w: number
   h: number
+  key: string
+  kind: "person" | "place"
   parked?: boolean
 }
 
@@ -62,25 +64,10 @@ function inside(box: LabelBox, width: number, height: number): boolean {
   return box.x >= 40 && box.y >= 40 && box.x + box.w <= width - 6 && box.y + box.h <= height - 6
 }
 
-function packRows(boxes: LabelBox[], width: number) {
-  const gap = 8
-  const left = 8
-  const ordered = [...boxes].sort((a, b) => b.weight - a.weight || b.w - a.w)
-  let x = left
-  let y = 74
-  let rowH = 0
-  for (const box of ordered) {
-    if (x > left && x + box.w > width - 6) {
-      x = left
-      y += rowH + gap
-      rowH = 0
-    }
-    box.x = x
-    box.y = y
-    box.parked = true
-    x += box.w + gap
-    rowH = Math.max(rowH, box.h)
-  }
+function preferAngle(key: string): number {
+  let hash = 0
+  for (const char of key) hash = (hash * 33 + char.charCodeAt(0)) >>> 0
+  return (hash % 8) * (Math.PI / 4)
 }
 
 function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[]): LabelBox[] {
@@ -92,19 +79,20 @@ function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" |
     const chip = measureChip(item.text, item.className)
     boxes.push({ ...item, ax: point.x, ay: point.y, x: point.x - chip.w / 2, y: point.y - chip.h / 2, w: chip.w, h: chip.h })
   }
-  if (size.x < 720) {
-    packRows(boxes, size.x)
-    return boxes
-  }
-  const placed: LabelBox[] = []
+  const placed: LabelBox[] = boxes.flatMap((box) => {
+    if (box.kind === "person") return [{ ...box, x: box.ax - 16, y: box.ay - 36, w: 32, h: 40 }]
+    if (box.key === "patient") return [{ ...box, x: box.ax - 18, y: box.ay - 12, w: 36, h: 22 }]
+    return []
+  })
   const ordered = [...boxes].sort((a, b) => b.weight - a.weight || a.ay - b.ay)
   for (const box of ordered) {
     const gap = 4
+    const base = preferAngle(box.key)
     let parked = false
-    for (let step = 0; step < 160 && !parked; step++) {
-      const ring = Math.floor(step / 16)
-      const angle = (step % 16) * (Math.PI / 8) + ring * 0.2
-      const dist = ring * 22
+    for (let step = 0; step < 96 && !parked; step++) {
+      const ring = Math.floor(step / 12)
+      const angle = base + (step % 12) * (Math.PI / 6)
+      const dist = 28 + ring * 18
       const trial = { ...box, x: box.ax + Math.cos(angle) * dist - box.w / 2, y: box.ay + Math.sin(angle) * dist - box.h / 2 }
       if (!inside(trial, size.x, size.y)) continue
       if (placed.some((other) => hits(trial, other, gap))) continue
@@ -114,8 +102,9 @@ function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" |
     }
     if (!parked) {
       let best: { x: number; y: number; dist: number } | null = null
-      for (let y = 40; y <= size.y - box.h - 6; y += 4) {
-        for (let x = 40; x <= size.x - box.w - 6; x += 4) {
+      for (let y = 8; y <= size.y - box.h - 8; y += 8) {
+        for (let x = 8; x <= size.x - box.w - 8; x += 8) {
+          if (x < 48 && y < 84) continue
           const trial = { ...box, x, y }
           if (placed.some((other) => hits(trial, other, gap))) continue
           const dist = (x + box.w / 2 - box.ax) ** 2 + (y + box.h / 2 - box.ay) ** 2
@@ -132,6 +121,41 @@ function placeLabels(map: L.Map, items: Omit<LabelBox, "ax" | "ay" | "x" | "y" |
     placed.push(box)
   }
   return boxes
+}
+
+function figureSvg(color: string, walking: boolean): string {
+  const pose = walking
+    ? "M13 11 v6 M7 31 l5-14 2 6 6-10 M6 16 l7-1 6 4"
+    : "M13 11 v8 M8 31 l5-12 5 12 M7 17 h12"
+  return `<svg class="figure ${walking ? "walk" : "stand"}" width="26" height="34" viewBox="0 0 26 34" aria-hidden="true"><circle cx="13" cy="6.5" r="3.5" fill="${color}" stroke="white" stroke-width="2"/><path d="${pose}" fill="none" stroke="white" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="${pose}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+}
+
+function fallenSvg(): string {
+  return `<svg class="figure fallen" width="34" height="18" viewBox="0 0 34 18" aria-hidden="true"><circle cx="6" cy="9" r="3.2" fill="#6b1020" stroke="white" stroke-width="2"/><path d="M10 9 h16 M20 9 l5-5 M20 9 l5 5" fill="none" stroke="white" stroke-width="5" stroke-linecap="round"/><path d="M10 9 h16 M20 9 l5-5 M20 9 l5 5" fill="none" stroke="#6b1020" stroke-width="2.4" stroke-linecap="round"/></svg>`
+}
+
+function walkingText(text: string): boolean {
+  return /前往現場|去取AED|已取到AED|正送上樓|正上樓/.test(text)
+}
+
+function attachedIcon(box: LabelBox, color: string): { html: string; size: [number, number]; anchor: [number, number] } {
+  const dx = box.x + box.w / 2 - box.ax
+  const dy = box.y + box.h / 2 - box.ay
+  const left = Math.min(-14, dx - box.w / 2)
+  const top = Math.min(-34, dy - box.h / 2)
+  const right = Math.max(14, dx + box.w / 2)
+  const bottom = Math.max(4, dy + box.h / 2)
+  const width = Math.ceil(right - left)
+  const height = Math.ceil(bottom - top)
+  const ax = Math.round(-left)
+  const ay = Math.round(-top)
+  const chipX = Math.round(ax + dx - box.w / 2)
+  const chipY = Math.round(ay + dy - box.h / 2)
+  const line = Math.hypot(dx, dy) > 22
+    ? `<svg class="person-line" width="${width}" height="${height}"><line x1="${ax}" y1="${ay}" x2="${Math.round(ax + dx)}" y2="${Math.round(ay + dy)}" stroke="#5c5348" stroke-width="1.25"/></svg>`
+    : ""
+  const html = `<div class="who" data-who="${box.key}" style="width:${width}px;height:${height}px">${line}<span class="figure-wrap" style="left:${ax - 13}px;top:${ay - 32}px">${figureSvg(color, walkingText(box.text))}</span><span class="${box.className}" style="left:${chipX}px;top:${chipY}px">${box.text}</span></div>`
+  return { html, size: [width, height], anchor: [ax, ay] }
 }
 
 function shortLeg(lat: number, lon: number, toLat: number, toLon: number): [number, number][] {
@@ -161,30 +185,27 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
   const node = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
-  const initialMode = useRef(mode)
+  const shownRef = useRef(new Map<string, { lat: number; lon: number }>())
+  const animRef = useRef(0)
+  const bannerRef = useRef<L.Control | null>(null)
 
   useEffect(() => {
     const el = node.current
     if (!el || mapRef.current) return
-    const map = L.map(el, { zoomControl: true, scrollWheelZoom: false })
-    if (initialMode.current === "scene") {
-      map.fitBounds(
-        L.latLngBounds([
-          [BUILDING.lat, BUILDING.lon],
-          ...AEDS.map((aed) => [aed.lat, aed.lon] as [number, number]),
-        ]),
-        { padding: [56, 56], maxZoom: 18 },
-      )
-    } else {
-      map.setView([BUILDING.lat, BUILDING.lon], 17)
-    }
+    const map = L.map(el, { zoomControl: true, scrollWheelZoom: false, maxZoom: 19 })
+    map.setView([BUILDING.lat, BUILDING.lon], 19)
+    el.dataset.zoom = "19"
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 貢獻者',
     }).addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
-    const timer = window.setTimeout(() => map.invalidateSize(), 60)
+    const timer = window.setTimeout(() => {
+      map.invalidateSize()
+      map.setView([BUILDING.lat, BUILDING.lon], 19)
+      el.dataset.zoom = String(map.getZoom())
+    }, 60)
     return () => {
       window.clearTimeout(timer)
       map.remove()
@@ -192,6 +213,16 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
       layerRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const el = node.current
+    if (!map || !el) return
+    if (mode === "scene" || mode === "coord" || mode === "self") {
+      map.setView([BUILDING.lat, BUILDING.lon], 19)
+      el.dataset.zoom = String(map.getZoom())
+    }
+  }, [mode, selfId])
 
   useEffect(() => {
     const map = mapRef.current
@@ -208,9 +239,24 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
     }
 
     let drawing = false
+    const moves: { id: string; marker: L.Marker; from: { lat: number; lon: number }; to: { lat: number; lon: number } }[] = []
+    const track = (id: string, lat: number, lon: number, marker: L.Marker) => {
+      const to = { lat, lon }
+      const from = state.playing ? (shownRef.current.get(id) ?? to) : to
+      marker.setLatLng([from.lat, from.lon])
+      moves.push({ id, marker, from, to })
+    }
+    const stamp = (marker: L.Marker, at: { lat: number; lon: number }) => {
+      const el = marker.getElement()?.querySelector("[data-who]")
+      if (!(el instanceof HTMLElement)) return
+      el.dataset.lat = at.lat.toFixed(6)
+      el.dataset.lon = at.lon.toFixed(6)
+    }
     const draw = () => {
       if (drawing) return
       drawing = true
+      cancelAnimationFrame(animRef.current)
+      moves.length = 0
       layer.clearLayers()
       if (!state.scripted) {
         drawLegacy(state, mode, selfId, layer, add)
@@ -255,16 +301,17 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
       const labels: Omit<LabelBox, "ax" | "ay" | "x" | "y" | "w" | "h">[] = []
       for (const item of people) {
         if (!item.label) {
-          L.marker([item.lat, item.lon], {
+          const marker = L.marker([item.lat, item.lon], {
             icon: L.divIcon({
               className: "map-dot",
-              html: `<i class="pin-dot" style="background:${TONE[item.tone] ?? "#8a8175"}"></i>`,
-              iconSize: [8, 8],
-              iconAnchor: [6, 6],
+              html: `<span class="figure-wrap" data-who="${item.id}">${figureSvg(TONE[item.tone] ?? "#8a8175", true)}</span>`,
+              iconSize: [26, 34],
+              iconAnchor: [13, 32],
             }),
             keyboard: false,
             interactive: false,
           }).addTo(layer)
+          track(item.id, item.lat, item.lon, marker)
           continue
         }
         labels.push({
@@ -275,6 +322,8 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           tip: `${item.tail} 是模擬電話末三碼。${item.label}，人在${item.zone}。${item.alarm ? "這人在最近幾位裡，警報較高。" : ""}沒有真實地址，所以沒有谷歌地圖連結。`,
           color: TONE[item.tone] ?? "#8a8175",
           weight: item.alarm ? 2 : 1,
+          key: item.id,
+          kind: "person",
         })
       }
 
@@ -290,6 +339,8 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
             tip: popup(`${aed.code}號 ${aed.name}`, aed.note, place ? googleHref(place) : null),
             color: "#7a3ff0",
             weight: 3,
+            key: `aed-${aed.id}`,
+            kind: "place",
           })
         }
       }
@@ -304,6 +355,8 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           tip: popup(BUILDING.name, "示範情景，並非真實事件。", googleHref(BUILDING)),
           color: "#6b1020",
           weight: 4,
+          key: "patient",
+          kind: "place",
         })
       } else if (mode === "pick" || !patient) {
         labels.push({
@@ -314,22 +367,27 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           tip: popup(BUILDING.name, "示範情景，並非真實事件。", googleHref(BUILDING)),
           color: "#6b1020",
           weight: 4,
+          key: "building",
+          kind: "place",
         })
       }
 
-      if (mode === "scene" && patient) {
-        const helping = actors(state).some((item) => item.label === "正在AED+CPR")
-        const cpr = state.cpr || actors(state).some((item) => item.label === "正在CPR")
-        if (helping || cpr) {
-          labels.push({
-            lat: patient.lat + 0.00018,
-            lon: patient.lon - 0.00012,
-            text: helping ? "正在AED+CPR" : "正在CPR",
-            className: "chip green",
-            tip: "現場狀態。這裡不顯示急救員位置。同一時間只有一個人按壓。",
-            color: "#1d8a45",
-            weight: 3,
-          })
+      if (bannerRef.current) {
+        map.removeControl(bannerRef.current)
+        bannerRef.current = null
+      }
+      if (mode === "scene") {
+        const beside = actors(state).find((item) => item.zone === "樓上" && (item.label === "正在AED+CPR" || item.label === "正在CPR"))
+        if (beside) {
+          const control = new L.Control({ position: "bottomleft" })
+          control.onAdd = () => {
+            const div = L.DomUtil.create("div", "scene-banner")
+            div.dataset.testid = "scene-map-status"
+            div.textContent = `現場狀態：${beside.label}`
+            return div
+          }
+          control.addTo(map)
+          bannerRef.current = control
         }
       }
 
@@ -343,6 +401,8 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           tip: "救護人員的估計位置。系統不調派這輛車。",
           color: "#0c6e72",
           weight: 2,
+          key: "crew",
+          kind: "place",
         })
       }
       if (mode === "coord") {
@@ -354,6 +414,8 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           tip: popup(FIRE_STATION.name, FIRE_STATION.address, googleHref(FIRE_STATION)),
           color: "#8a8175",
           weight: 2,
+          key: "fire",
+          kind: "place",
         })
         L.marker([HOSPITAL.lat, HOSPITAL.lon], {
           icon: L.divIcon({ className: "map-dot", html: `<span class="chip gray">醫院</span>`, iconSize: [52, 28], iconAnchor: [26, 14] }),
@@ -365,6 +427,17 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
 
       const boxes = placeLabels(map, labels)
       for (const box of boxes) {
+        if (box.kind === "person") {
+          const icon = attachedIcon(box, box.color)
+          const marker = L.marker([box.lat, box.lon], {
+            icon: L.divIcon({ className: "map-dot", html: icon.html, iconSize: icon.size, iconAnchor: icon.anchor }),
+            keyboard: false,
+          })
+            .bindPopup(box.tip)
+            .addTo(layer)
+          track(box.key, box.lat, box.lon, marker)
+          continue
+        }
         const edge = edgePoint(box)
         if (edge) {
           const from = map.containerPointToLatLng([box.ax, box.ay])
@@ -378,7 +451,14 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           ).addTo(layer)
         }
         L.marker([box.lat, box.lon], {
-          icon: L.divIcon({ className: "map-dot", html: `<i class="pin-dot" style="background:${box.color}"></i>`, iconSize: [8, 8], iconAnchor: [6, 6] }),
+          icon: L.divIcon({
+            className: "map-dot",
+            html: box.key === "patient"
+              ? `<span class="figure-wrap">${fallenSvg()}</span>`
+              : `<i class="pin-dot" style="background:${box.color}"></i>`,
+            iconSize: box.key === "patient" ? [34, 18] : [8, 8],
+            iconAnchor: box.key === "patient" ? [6, 9] : [6, 6],
+          }),
           keyboard: false,
           interactive: false,
         }).addTo(layer)
@@ -394,16 +474,40 @@ export function MapView({ state, mode, selfId }: { state: State; mode: Mode; sel
           .bindPopup(box.tip)
           .addTo(layer)
       }
+      const glide = state.playing ? moves.slice() : []
+      for (const move of moves) {
+        if (!state.playing) {
+          move.marker.setLatLng([move.to.lat, move.to.lon])
+          shownRef.current.set(move.id, move.to)
+        }
+        stamp(move.marker, state.playing ? move.from : move.to)
+      }
+      if (glide.length > 0) {
+        const started = performance.now()
+        const step = (now: number) => {
+          const t = Math.min(1, (now - started) / 1100)
+          for (const move of glide) {
+            const lat = move.from.lat + (move.to.lat - move.from.lat) * t
+            const lon = move.from.lon + (move.to.lon - move.from.lon) * t
+            move.marker.setLatLng([lat, lon])
+            const at = { lat, lon }
+            shownRef.current.set(move.id, at)
+            stamp(move.marker, at)
+          }
+          if (t < 1) animRef.current = window.requestAnimationFrame(step)
+        }
+        animRef.current = window.requestAnimationFrame(step)
+      }
       drawing = false
     }
 
     draw()
     const later = window.setTimeout(draw, 120)
-    map.on("moveend", draw)
+    map.on("zoomend", draw)
     map.on("resize", draw)
     return () => {
       window.clearTimeout(later)
-      map.off("moveend", draw)
+      map.off("zoomend", draw)
       map.off("resize", draw)
     }
   }, [state, mode, selfId])

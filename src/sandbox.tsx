@@ -43,7 +43,7 @@ function aiderActions(state: State, id: string): { actions: AiderAction[]; note:
       note: carrying ? "你已經走到這台 AED，可以確認拿到。" : "你的任務是去取 AED。人還沒走到機器，不能確認拿到。",
     }
   }
-  const scene = mine.task === "前往現場" || mine.label === "前往現場" || mine.label === "在正門" || mine.label === "協助"
+  const scene = mine.task === "前往現場" || mine.label === "前往現場" || mine.label === "在正門" || mine.label === "正上樓" || mine.label === "協助"
   if (scene) {
     const atScene = mine.zone === "正門" || mine.zone === "樓上"
     const actions: AiderAction[] = atScene ? ["arrive"] : ["go"]
@@ -61,7 +61,7 @@ function aiderActions(state: State, id: string): { actions: AiderAction[]; note:
 function SceneBoard({ state }: { state: State }) {
   const rows = actors(state)
   const compressing = rows.some((item) => item.label === "正在CPR" || item.label === "正在AED+CPR")
-  const coming = rows.some((item) => item.label === "前往現場" || item.label === "在正門" || item.label === "協助")
+  const coming = rows.some((item) => item.label === "前往現場" || item.label === "在正門" || item.label === "正上樓" || item.label === "協助")
   const fetching = rows.some((item) => item.task.startsWith("去取") && item.label !== "不用再送" && item.label !== "這次不去" && item.label !== "叫停")
   return (
     <section data-testid="coordination">
@@ -93,7 +93,7 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
         {BUILDING.name}，{BUILDING.address}，{BUILDING.floor}。{self ? "你是患者本人。" : "你是現場的路人。"}
       </p>
       <MapView state={state} mode="scene" />
-      <p className="fine">這張圖只有患者、現場狀態和三台 AED。不顯示急救員的位置、電話末三碼和各自的反應。</p>
+      <p className="fine">這張圖對準患者。左下角是現場狀態，不是另一個人。不顯示急救員的位置、電話末三碼和各自的反應。三台 AED 在各自的位置，遠的要移動地圖才看得到。</p>
       <div className="rescue-totals">
         <p data-testid="scene-coming">{status.coming}</p>
         <p data-testid="scene-aed">{status.aed}</p>
