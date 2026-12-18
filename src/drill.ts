@@ -60,6 +60,7 @@ export const MARK = {
   mtrApproach: MTR_APPROACH,
   princeAccess: PRINCE_ACCESS,
   crewPrep: CREW_PREP,
+  noshow: ACCEPT + 15,
 }
 
 export const BEATS = [
@@ -165,6 +166,11 @@ interface Spot {
 
 const DOOR: Spot = { lat: BUILDING.lat + 0.00012, lon: BUILDING.lon - 0.00008 }
 const STAIR_SPOT: Spot = { lat: BUILDING.lat + 0.00002, lon: BUILDING.lon + 0.00002 }
+const MEI_HOME: Spot = { lat: 22.31255, lon: 114.22645 }
+
+function meiWalk(): number {
+  return Math.max(30, Math.round(haversine(MEI_HOME, DOOR) / 1.3))
+}
 
 function aedSpot(id: string): Spot {
   const aed = AEDS.find((item) => item.id === id) ?? AEDS[0]
@@ -258,8 +264,9 @@ function stopped(state: DrillInput, id: string, elapsed: number): number | null 
 
 function taskOf(state: DrillInput, id: string, fallback: TaskName): TaskName {
   const task = state.tasks[id]
-  if (!task) return fallback
-  return task.task
+  if (task) return task.task
+  if (id === "mei") return "scene"
+  return fallback
 }
 
 interface Delivery {
@@ -309,11 +316,11 @@ interface Schedule {
 
 function sceneSchedule(state: DrillInput, id: string): Schedule {
   const task = state.tasks[id]
-  const base = task ? task.at : id === "chi" ? CHI_ACCEPT : ACCEPT
+  const base = task ? task.at : id === "chi" ? CHI_ACCEPT : id === "mei" ? MARK.noshow : ACCEPT
   const lock = state.locks[id]
   const start = lock?.reaction === "going" ? Math.min(base, lock.at) : base
   const from = originOf(state, id)
-  const walk = id === "lam" || id === "chi" ? (id === "lam" ? LAM_WALK : CHI_WALK) : walkTo(from, DOOR)
+  const walk = id === "lam" || id === "chi" ? (id === "lam" ? LAM_WALK : CHI_WALK) : id === "mei" ? meiWalk() : walkTo(from, DOOR)
   return { start, deviceAt: start, doorAt: start + walk, floorAt: start + walk + UPSTAIRS, route: null, code: "" }
 }
 
@@ -534,8 +541,16 @@ function roster(state: DrillInput): Actor[] {
     }
     const mission = scriptedMotion(state, person.id, elapsed)
     if (mission) return actor(state, person.id, mission)
+    if (person.id === "jit") {
+      if (state.locks[person.id]) return decided(state, person.id, elapsed, "沒回應", "gray")
+      return jitActor(state, elapsed)
+    }
+    if (person.id === "mei" && elapsed >= MARK.noshow) return actor(state, person.id, runner(state, person.id, elapsed))
+    if (WIDER_NOTIFY.includes(person.id) && elapsed >= MARK.noshow && !state.locks[person.id]) {
+      return plain(state, person.id, "外圈已通知", "gray", "街上")
+    }
     if (person.id === "chun" || person.id === "yu") return decided(state, person.id, elapsed, "這次不去", "gray")
-    if (person.id === "hang" || person.id === "jit" || person.id === "chi2") return decided(state, person.id, elapsed, "沒回應", "gray")
+    if (person.id === "hang" || person.id === "chi2") return decided(state, person.id, elapsed, "沒回應", "gray")
     return plain(state, person.id, "", "gray", "街上")
   })
   return withOneCompressor(state, list)
@@ -550,6 +565,19 @@ export function actors(state: DrillInput): Actor[] {
     ...item,
     moving: isMoving(item, soon.get(item.id)) || isMoving(item, paced.get(item.id)),
   }))
+}
+
+function jitActor(state: DrillInput, elapsed: number): Actor {
+  const id = "jit"
+  const spot = originOf(state, id)
+  if (elapsed < CALL) return plain(state, id, "", "gray", "街上")
+  if (elapsed < ACCEPT) {
+    return actor(state, id, { spot, zone: "街上", label: "未決定", tone: "yellow", arrow: null, task: "", trail: null })
+  }
+  if (elapsed < MARK.noshow) {
+    return actor(state, id, { spot, zone: "街上", label: "已接受未出發", tone: "yellow", arrow: null, task: "已接受", trail: null })
+  }
+  return actor(state, id, { spot, zone: "街上", label: "接受後未到", tone: "gray", arrow: null, task: "已改派", trail: null })
 }
 
 function decided(state: DrillInput, id: string, elapsed: number, label: string, tone: Tone): Actor {
@@ -735,7 +763,8 @@ export function drillRows(): TimeRow[] {
     { id: "seen", label: "同層有人發現，另一人圍觀", sec: DISCOVER, kind: "assumption", note: "假設 40 秒。沒有實測這層工場。" },
     { id: "call", label: "路人求救，並打 999", sec: CALL, kind: "assumption", note: "發現後再假設 25 秒。系統同時自動分工。這一頁不會撥號。" },
     { id: "cpr", label: "開始胸外按壓", sec: CPR, kind: "assumption", note: "求救後再假設 20 秒。此前面現場顯示尚未按壓，之後顯示正在CPR。" },
-    { id: "accept", label: "有人按了前往，有人按了去取 AED", sec: ACCEPT, kind: "assumption", note: "假設通知後 20 秒。有人這次不去，有人沒回應。拒絕沒有次數上限。" },
+    { id: "accept", label: "有人按了前往，有人按了去取 AED", sec: ACCEPT, kind: "assumption", note: "假設通知後 20 秒。有人這次不去，有人沒回應。拒絕沒有次數上限。另有一人按了會去，但還站在原地。" },
+    { id: "noshow", label: "接受後未到，立刻改派並擴大通知", sec: MARK.noshow, kind: "assumption", note: "他沒有出發。系統立刻改派另一人前往，並擴大通知。這不是記過。他以往多次這樣（模擬），所以這次不佔高度警報。拒絕仍然沒有處分，也沒有次數上限。" },
     { id: "lam-door", label: "前往現場的人到正門", sec: MARK.lamDoor, kind: "route", note: `正門前 ${LAM_WALK} 秒是已查的步行時間。箭頭指向大廈。` },
     { id: "lam-floor", label: "這人到 8 樓", sec: MARK.lamFloor, kind: "total", note: floorNote },
     { id: "crew-depart", label: "救護車估計出發", sec: MARK.crewDepart, kind: "assumption", note: `打 999 後假設站內準備 ${CREW_PREP} 秒。不是調度。` },
@@ -757,6 +786,13 @@ export function drillEvents(state: DrillInput): DrillEvent[] {
     { id: "cpr", at: CPR, text: "現場只有一個人開始按壓。其他人前往或去取 AED。有人這次不去，有人沒回應。" },
     { id: "crew", at: MARK.crewFloor, text: "救護人員的估計到達 8 樓。當時已有人在 CPR。這不是調度。" },
   ]
+  if (!state.locks.jit && !state.tasks.jit) {
+    events.push({
+      id: "noshow",
+      at: MARK.noshow,
+      text: "有人接受後沒有出發。立刻改派另一人前往，並擴大通知。這不是記過。拒絕仍然沒有處分，也沒有次數上限。",
+    })
+  }
   const arrived = sceneArrivals(state)[0]
   if (arrived) events.push({ id: "arrive", at: arrived.at, text: "有人到達患者身旁。現場確認參與。只靠位置接近不算。" })
   const won = carrierRows(state).sort((a, b) => a.at - b.at)[0]
@@ -792,13 +828,32 @@ export function fetchLeaveBlock(state: DrillInput, id: string): string {
   return ""
 }
 
-export const NOTIFIED = ["lam", "jit", "chun", "wai", "chi2", "yu", "hang", "chi", "ching", "bok"]
-export const HIGH_ALARM = ["lam", "jit", "chun"]
+const NEAREST = ["lam", "jit", "chun", "wai", "chi2", "yu", "hang", "chi", "ching", "bok"]
+export const WIDER_NOTIFY = ["mei", "hong", "tung", "hei", "long", "si"]
+export const REPEAT_NO_SHOW = ["jit"]
+
+export function alertOrder(ids: readonly string[]): string[] {
+  const high: string[] = []
+  const rest: string[] = []
+  for (const id of ids) {
+    if (high.length < 3 && !REPEAT_NO_SHOW.includes(id)) high.push(id)
+    else rest.push(id)
+  }
+  return [...high, ...rest]
+}
+
+export const NOTIFIED = alertOrder(NEAREST)
+export const HIGH_ALARM = NOTIFIED.slice(0, 3)
+
+export function notifiedAt(elapsed: number | null): string[] {
+  if (elapsed != null && elapsed >= MARK.noshow) return [...NOTIFIED, ...WIDER_NOTIFY]
+  return [...NOTIFIED]
+}
 
 export function responsibilities(state: DrillInput): { task: string; who: string }[] {
   const elapsed = elapsedSec(state)
   if (elapsed == null || elapsed < CALL) return []
-  const quiet = new Set(["", "沒回應", "圍觀", "不通知", "這次不去", "叫停", "未決定"])
+  const quiet = new Set(["", "沒回應", "圍觀", "不通知", "這次不去", "叫停", "未決定", "已接受未出發", "接受後未到", "外圈已通知"])
   const rows = actors(state).filter((item) => item.label && !quiet.has(item.label))
   const groups = new Map<string, string[]>()
   for (const row of rows) {

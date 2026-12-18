@@ -7,6 +7,8 @@ import {
   delivery,
   HIGH_ALARM,
   NOTIFIED,
+  WIDER_NOTIFY,
+  notifiedAt,
   drillRows,
   elapsedSec,
   responsibilities,
@@ -19,7 +21,7 @@ import { type Action, type State, displayClock } from "./model.ts"
 import { Disclaimer, PlaceLinks, Who } from "./bits.tsx"
 import { MapView } from "./MapView.tsx"
 
-const AIDERS = ["lam", "ching", "wai", "bok", "chi", "chun", "hang", "yu"]
+const AIDERS = ["lam", "ching", "wai", "bok", "chi", "chun", "hang", "yu", "jit"]
 
 type AiderAction = "go" | "fetch" | "got" | "arrive" | "refuse"
 
@@ -28,6 +30,18 @@ function aiderActions(state: State, id: string): { actions: AiderAction[]; note:
   const mine = actors(state).find((item) => item.id === id)
   if (elapsed == null || elapsed < MARK.call || !mine) {
     return { actions: [], note: "求救還沒發出。這裡不會請你出發，也不會開始分派。" }
+  }
+  if (id === "jit" && mine.label === "已接受未出發") {
+    return {
+      actions: ["refuse"],
+      note: "你按了會去，但人還站在原地。若仍不出發，系統會立刻改派別人，並擴大通知。這不是記過。你以往多次接受後未到（模擬），所以這次沒有高度警報。拒絕沒有處分，也沒有次數上限。",
+    }
+  }
+  if (id === "jit" && mine.label === "接受後未到") {
+    return {
+      actions: ["refuse"],
+      note: "你接受後沒有出發。系統已立刻改派別人前往，並擴大通知。這不是記過。你以後可以拒絕，沒有處分，也沒有次數上限。",
+    }
   }
   const compressing = mine.label === "正在CPR" || mine.label === "正在AED+CPR"
   if (compressing) {
@@ -235,8 +249,8 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
         <li><i className="swatch blue" />去取 AED</li>
         <li><i className="swatch green" />正在施救</li>
         <li><i className="swatch yellow" />未決定</li>
-        <li>外圈較深的是高度警報，最近約 10 人裡的最近幾位。</li>
-        <li><i className="swatch gray" />不去、沒回應、圍觀、不通知</li>
+        <li>外圈較深的是高度警報。反覆接受後未到的人會讓出這個名額，不是記過。</li>
+        <li><i className="swatch gray" />不去、沒回應、接受後未到、圍觀、不通知</li>
         <li><i className="swatch red" />患者</li>
         <li><i className="swatch cyan" />救護人員估計</li>
       </ul>
@@ -251,18 +265,21 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
         ))}
       </ul>
       <h3>這次通知的人</h3>
-      <p data-testid="notified-count">通知最近 {NOTIFIED.length} 人。其中最近 {HIGH_ALARM.length} 人是高度警報，地圖標籤有較深的外圈。</p>
+      <NoShowNote state={state} />
       <ul className="rescue-list" data-testid="reaction-list">
-        {rows.filter((item) => NOTIFIED.includes(item.id)).map((item) => (
-          <li key={item.id} data-testid={`reaction-${item.id}`}>
-            <button type="button" onClick={() => dispatch({ type: "select", id: item.id })}>
-              <strong>{item.tail}</strong> {item.alarm ? "高度警報 · " : ""}
-              {item.label} · {item.zone}
-            </button>
-          </li>
-        ))}
+        {notifiedAt(elapsedSec(state))
+          .map((id) => rows.find((item) => item.id === id))
+          .filter((item) => item != null)
+          .map((item) => (
+            <li key={item.id} data-testid={`reaction-${item.id}`}>
+              <button type="button" onClick={() => dispatch({ type: "select", id: item.id })}>
+                <strong>{item.tail}</strong> {item.alarm ? "高度警報 · " : ""}
+                {item.label} · {item.zone}
+              </button>
+            </li>
+          ))}
       </ul>
-      <p className="fine">現場發現的人、圍觀和資格已過的人沒有在這次通知名單裡。</p>
+      <p className="fine">現場發現的人、圍觀和資格已過的人沒有在這次通知名單裡。拒絕沒有處分，也沒有次數上限。</p>
       {selected ? (
         <div className="stack tight" data-testid="reassign">
           <p>選中 {selected.tail}。{sole === selected.id ? "他是現在唯一趕去現場的人。" : "可以改派或叫停。"}</p>
@@ -300,6 +317,31 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
       <PlaceLinks />
       <Disclaimer />
     </div>
+  )
+}
+
+function NoShowNote({ state }: { state: State }) {
+  const elapsed = elapsedSec(state)
+  if (elapsed == null || elapsed < MARK.call) {
+    return <p data-testid="notified-count">求救發出後，才通知最近的人。拒絕沒有處分，也沒有次數上限。</p>
+  }
+  const widened = elapsed >= MARK.noshow
+  const extra = WIDER_NOTIFY.filter((id) => id !== "mei")
+    .map((id) => tailOf(id))
+    .join("、")
+  return (
+    <>
+      <p data-testid="notified-count">
+        {widened
+          ? `接受後未到，已立刻改派並擴大通知，現在 ${notifiedAt(elapsed).length} 人。高度警報仍是 ${HIGH_ALARM.length} 人。`
+          : `通知 ${NOTIFIED.length} 人。高度警報 ${HIGH_ALARM.length} 人。反覆接受後未到的人不佔這 ${HIGH_ALARM.length} 個名額。`}
+      </p>
+      <p data-testid="no-show-note">
+        {widened
+          ? `${tailOf("jit")} 接受後沒有出發，人仍站在原地。前往已改派給 ${tailOf("mei")}。另外同時通知 ${extra}。這不是記過。拒絕仍然沒有處分，也沒有次數上限。`
+          : `${tailOf("jit")} 以往多次接受後沒有到達，這是模擬的過往，不是記過，所以這次沒有高度警報。他若再接受卻不到，會立刻改派並擴大通知。拒絕仍然沒有處分，也沒有次數上限。`}
+      </p>
+    </>
   )
 }
 

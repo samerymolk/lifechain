@@ -21,7 +21,7 @@ import {
   spotOf,
   witness,
 } from "./model.ts"
-import { aedVisuals, tailOf } from "./drill.ts"
+import { MARK, aedVisuals, elapsedSec, tailOf } from "./drill.ts"
 import { Assume, Disclaimer, PlaceLinks, PlaceList, Who } from "./bits.tsx"
 import { RescueTime } from "./RescueTime.tsx"
 import { formatSpan } from "./geo.ts"
@@ -688,7 +688,10 @@ export function RecordView({ state, dispatch }: { state: State; dispatch: Dispat
           </table>
         </div>
       )}
-      <p>{refused.length > 0 ? `這次不去：${refused.join("、")}。沒有處分，也沒有次數上限。` : "這次還沒有人按不去。"}</p>
+      <p>{refused.length > 0 ? `這次不去：${refused.join("、")}。沒有處分，也沒有次數上限。` : "這次還沒有人按不去。拒絕沒有處分，也沒有次數上限。"}</p>
+      {state.scripted && (elapsedSec(state) ?? -1) >= MARK.noshow && (
+        <p data-testid="no-show-record">接受後未到的人沒有徽章，也不記過。系統已立刻改派並擴大通知。</p>
+      )}
       <h3>規則對照</h3>
       <p className="fine">下面兩列不是這次的人，用來把規則說清楚。</p>
       <div className="table-wrap">

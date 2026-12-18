@@ -15,7 +15,7 @@ import {
   COLLAPSE_TICK,
   BEATS,
   MARK,
-  NOTIFIED,
+  notifiedAt,
   actionBlock,
   actors,
   chooseAed,
@@ -234,7 +234,7 @@ function realize(state: State): State {
     aedHere: state.aedHere || Boolean(won),
     usedAedId: won?.id ?? state.usedAedId,
     responses: { ...state.responses, ...responseMap(state) },
-    batchIds: elapsed != null && elapsed >= MARK.call ? NOTIFIED : state.batchIds,
+    batchIds: elapsed != null && elapsed >= MARK.call ? notifiedAt(elapsed) : state.batchIds,
     batchTick: elapsed != null && elapsed >= MARK.call ? (state.collapseTick ?? 0) : state.batchTick,
     verified,
     seen: [...seen],
@@ -838,6 +838,22 @@ function scriptedNext(state: State): NextStep {
         detail: "播放或按下一變化。分派會在求救時自動完成，不用等這頁開會。",
         primary: state.playing ? step("下一變化", [{ type: "to-beat" }]) : step("播放沙盤", [{ type: "play", on: true }]),
         secondary: step("下一變化", [{ type: "to-beat" }]),
+      }
+    }
+    if (elapsed >= MARK.noshow && elapsed < MARK.lamDoor) {
+      return {
+        title: "有人接受後未到",
+        detail: "已立刻改派另一人前往，並擴大通知。這不是記過。拒絕仍然沒有處分，也沒有次數上限。",
+        primary: step("下一變化", [{ type: "to-beat" }]),
+        secondary: step("看現場求救者", [{ type: "role", role: "scene" }]),
+      }
+    }
+    if (elapsed >= MARK.accept) {
+      return {
+        title: "有人按了會去，但還站著",
+        detail: "他沒有出發。若下一步仍未出發，就立刻改派並擴大通知。拒絕的人沒有處分，也沒有次數上限。",
+        primary: step("下一變化", [{ type: "to-beat" }]),
+        secondary: step("看現場求救者", [{ type: "role", role: "scene" }]),
       }
     }
     return {
