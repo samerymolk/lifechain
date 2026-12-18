@@ -236,7 +236,7 @@ export function SandboxScene({ state, dispatch }: { state: State; dispatch: Disp
       <Who>{self ? "你正在看：需要幫助的人" : "你正在看：現場求救者"}</Who>
       <p className="kicker">示範情景，並非真實事件</p>
       <SopStrip state={state} party={self ? "self" : "scene"} />
-      <p className="fine">沙盤畫面：{status.title}。這是模擬人物的動作，搶救鏈要等有人確認才前進。</p>
+      <p className="fine">沙盤畫面：{status.title}。這是模擬人物的動作，拯救鏈要等有人確認才前進。</p>
       <p>
         {BUILDING.name}，{BUILDING.address}，{BUILDING.floor}。{self ? "你是患者本人。" : "你是現場的路人。"}
       </p>

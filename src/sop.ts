@@ -1,6 +1,6 @@
 import { type DrillInput, confirmablePeople, coverageGap, doorBoard, elapsedSec } from "./drill.ts"
 
-export const SOP_SOURCE = "香港消防處「搶救鏈」"
+export const SOP_SOURCE = "香港消防處「拯救鏈」"
 export const SOP_URL = "https://www.hkfsd.gov.hk/chi/source/safety/learn_cpr.html"
 
 export const SOP_STEPS = [
@@ -81,7 +81,7 @@ export function sopSnapshot(state: DrillInput, facts: SopFacts): SopSnap {
     next.scene = "下一步：先發出求救，再打 999。"
     next.self = "下一步：你仍然清醒，可以自己發出求助。這一頁不列出誰會來。"
     next.aider = "下一步：還沒有求救。"
-    next.coord = "下一步：等人倒下之後，才進入搶救鏈。"
+    next.coord = "下一步：等人倒下之後，才進入拯救鏈。"
   }
   return { stage, title, next, door: door.status, meeting: door.meeting, confirmedArrival, gap }
 }
