@@ -1,4 +1,4 @@
-import { AEDS, BUILDING, PEOPLE, personById } from "./data.ts"
+import { AEDS, BUILDING, FLOOR_PARTS, PEOPLE, personById } from "./data.ts"
 import { clockFromCollapse, formatSpan, haversine } from "./geo.ts"
 import { pathPoint } from "./motion.ts"
 import { ROUTES } from "./routes.ts"
@@ -711,6 +711,17 @@ export function sceneArrivals(state: DrillInput): { id: string; at: number }[] {
     rows.push({ id: person.id, at: plan.floorAt })
   }
   return rows.sort((a, b) => a.at - b.at)
+}
+
+const ENTRY_SEC = FLOOR_PARTS.find((part) => part.id === "door")?.sec ?? 45
+
+export function entryStatus(state: DrillInput): string {
+  const elapsed = elapsedSec(state)
+  if (elapsed == null || elapsed < MARK.lamDoor) return "尚未到正門"
+  if (elapsed < MARK.lamDoor + TICK_SEC) return "已到正門"
+  if (elapsed < MARK.lamDoor + ENTRY_SEC) return "進入大廈（假設，晚上可能要保安開門）"
+  if (elapsed < MARK.lamFloor) return "正上樓（假設）"
+  return "已到 8 樓"
 }
 
 export function sceneStatus(state: DrillInput): { title: string; coming: string; aed: string; crew: string } {

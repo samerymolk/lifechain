@@ -11,6 +11,7 @@ import {
   notifiedAt,
   drillRows,
   elapsedSec,
+  entryStatus,
   responsibilities,
   sceneStatus,
   soleSceneRunner,
@@ -245,6 +246,10 @@ export function SandboxOverview({ state, dispatch }: { state: State; dispatch: D
       <MapView state={state} mode="coord" />
       <p className="fine map-credit">
         底圖 © OpenStreetMap 貢獻者。人物只顯示模擬電話末三碼。步行和行車秒數來自 2026-12-17 的 FOSSGIS 公開路由。箭頭是任務方向。畫面每 15 秒跳一步。
+      </p>
+      <p data-testid="entry-status">正門：{entryStatus(state)}</p>
+      <p className="fine" data-testid="entry-assumption">
+        地面大堂的管理處或保安可以幫忙開門。這是假設，不是已經安排。房號未核實，沒有聯絡這幢大廈。進入的 45 秒也是假設，晚上可能要保安開門。
       </p>
       <ul className="legend">
         <li><i className="swatch orange" />前往現場</li>
